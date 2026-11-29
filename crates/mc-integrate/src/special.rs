@@ -8,7 +8,8 @@
 //!   looks negative, else `erfi(sqrt(a) (h + b/(2a)))`, both with derivative
 //!   `2/sqrt(pi) exp(b^2/(4a) - c) exp(u) Dv`;
 //! - an exponential of a polynomial `u` (linear, or without a constant term): `exp_integral_ei(u)`
-//!   (`D = exp(u)/u Du`), or the hyperbolic sine and cosine integrals of a linear `u` when the integrand was
+//!   (`D = exp(u)/u Du`), and for a linear `u = k x + c` with a factor `1/(p x + q)` also `exp_integral_ei(k (x +
+//!   q/p))`, or the hyperbolic sine and cosine integrals of a linear `u` when the integrand was
 //!   hyperbolic; with an algebraic monomial `x^a`, the incomplete gamma function
 //!   `x^(a+1) (-k x)^(-a-1) gamma(a + 1, -k x)` of derivative `-x^a exp(k x)` (`u = k x`);
 //! - a pair `sin(u)`, `cos(u)`: `sin_integral(u)`, `cos_integral(u)` for a polynomial `u`; for `u = a h^2 + b h + c`
@@ -78,6 +79,22 @@ pub fn add<'h>(b: &mut Builder<'_, 'h>, f: T<'h>) {
             } else if zero_const || cs.len() == 2 {
                 // exp(u) Du / u
                 cands.push((call("exp_integral_ei", &[u]), ar.div(call("exp", &[u]), u), u));
+            }
+            // a linear factor p x + q of the denominator with u = k x + c linear: exp_integral_ei(v), v = k (x +
+            // q/p), whose derivative exp(v)/v Dv is exp(k q/p - c) exp(u)/v Dv (exp(u)/(x + a) integrates to
+            // exp(-a) Ei(x + a))
+            if cs.len() == 2 && !hyperbolic {
+                for d in reciprocal_bases(b, f) {
+                    let Some(ds) = coeffs_in(ar, d, x) else { continue };
+                    if ds.len() != 2 || !is_free(h, ds[0], x) || !is_free(h, ds[1], x) {
+                        continue;
+                    }
+                    let shift = ar.div(ds[0], ds[1]);
+                    let v = ar.mul(&[cs[1], ar.add(&[x, shift])]);
+                    let k = ar.sub(ar.mul(&[cs[1], shift]), cs[0]);
+                    let fac = ar.div(ar.mul(&[call("exp", &[k]), call("exp", &[u])]), v);
+                    cands.push((call("exp_integral_ei", &[v]), fac, v));
+                }
             }
             // incomplete gamma with x^a: u = k x
             if cs.len() == 2 && zero_const {

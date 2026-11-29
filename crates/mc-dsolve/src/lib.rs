@@ -607,6 +607,8 @@ pub(crate) enum Out<'h> {
     Sols(Vec<Vec<T<'h>>>),
     /// an implicit solution: the equation in `y(x)`
     Implicit(T<'h>),
+    /// the answer itself (a failure of `solve` on an implicit solution that cannot be made explicit)
+    Term(T<'h>),
 }
 
 /// `d_solve` and `d_solve_value`.
@@ -885,6 +887,7 @@ fn output<'h>(c: &mut Cx<'_, '_, '_, '_, 'h>, out: Out<'h>, spec: &Spec<'h>, var
             return Ok(b.call("solve", &[eq, yx]));
         }
         Out::Sols(s) => s,
+        Out::Term(t) => return Ok(t),
     };
     let fns = |c: &Cx<'_, '_, '_, '_, 'h>, s: &[T<'h>]| -> Vec<T<'h>> { s.iter().map(|&v| b.call("fn", &[c.list(vars), display(c, v, vars)])).collect() };
     if value {

@@ -184,6 +184,62 @@ pub(super) fn critical<'h>(
     Ok(Some(roots))
 }
 
+/// The critical points of the rational expressions `zs` when each is a real point moving with the parameters
+/// (the root `-q/p` of a linear factor `p x + q`, real under the facts) and the bounds `lo < hi` are real and
+/// ordered: the conditions `r < lo or r > hi` that put each outside the range (`exp(x)/(x + a)` over `[0, t]`:
+/// `-a < 0 or -a > t`); `None` for any other expression or factor.
+pub(super) fn moving_points_outside<'h>(
+    cx: &mut NativeCx<'_, '_, 'h>,
+    b: &Build<'h>,
+    x: T<'h>,
+    zs: &[T<'h>],
+    lo: T<'h>,
+    hi: T<'h>,
+) -> Res<Option<Vec<T<'h>>>> {
+    let h = b.heap();
+    let real = |cx: &mut NativeCx<'_, '_, 'h>, v: T<'h>| -> Res<bool> {
+        let e = h.call(h.sym("element"), &[v, h.sym_term(h.sym("reals"))]);
+        let r = apply(cx, b, "refine", &[e])?;
+        Ok(r == cx.bool(true))
+    };
+    if !real(cx, lo)? || !real(cx, hi)? || cmp(cx, b, Pt::Fin(lo), Pt::Fin(hi))? != Some(Ordering::Less) {
+        return Ok(None);
+    }
+    let mut out: Vec<T<'h>> = vec![];
+    for &z in zs {
+        if !rational(b, z, x) {
+            return Ok(None);
+        }
+        let Some((num, den)) = fraction(cx, b, z, x)? else { return Ok(None) };
+        for p in [num, den] {
+            if is_free(b, p, x) {
+                continue;
+            }
+            let Some(fs) = factors(cx, b, p, x)? else { return Ok(None) };
+            for g in fs {
+                let Some(cs) = coefficients(cx, b, g, x)? else { return Ok(None) };
+                if cs.len() != 2 {
+                    return Ok(None);
+                }
+                let r = cx.eval(b.neg(b.div(cs[0], cs[1])))?;
+                if !real(cx, r)? {
+                    return Ok(None);
+                }
+                // a point at a fixed place inside the range is not a condition
+                if apply(cx, b, "is_numeric", &[r])? == cx.bool(true) {
+                    return Ok(None);
+                }
+                let c = h.call(h.sym("or"), &[h.call(h.sym("less"), &[r, lo]), h.call(h.sym("greater"), &[r, hi])]);
+                let c = cx.eval(c)?;
+                if !out.contains(&c) {
+                    out.push(c);
+                }
+            }
+        }
+    }
+    Ok((!out.is_empty()).then_some(out))
+}
+
 /// Is `t` a rational function of `x` (sums, products, integer powers; other subterms free of `x`)?
 fn rational<'h>(b: &Build<'h>, t: T<'h>, x: T<'h>) -> bool {
     let h = b.heap();

@@ -471,7 +471,19 @@ pub(crate) fn steps_and_deltas<'h>(
     let deltas = calls_of(h, f, &["dirac_delta"], x);
     // the arguments of functions with a jump or a kink where the argument vanishes: steps, abs, sign (also max and min
     // of a linear difference are kinks, not handled)
-    let steps = calls_of(h, f, &["unit_step", "heaviside_theta", "abs", "sign"], x);
+    let mut steps = calls_of(h, f, &["unit_step", "heaviside_theta", "abs", "sign"], x);
+    // the jumps of unit_box(u) at u = -1/2, 1/2 and the kinks of unit_triangle(u) at u = -1, 0, 1: the ends of
+    // their support (an infinite range otherwise spreads its nodes far beyond a compact support, and an
+    // oscillating integrand there is not resolved)
+    for (name, shifts) in [("unit_box", &[(-1, 2), (1, 2)][..]), ("unit_triangle", &[(-1, 1), (0, 1), (1, 1)][..])] {
+        for u in calls_of(h, f, &[name], x) {
+            for &(p, q) in shifts {
+                // u - p/q
+                let c = h.call(h.sym(names::MUL), &[h.int(-p), h.call(h.sym(names::POW), &[h.int(q), h.int(-1)])]);
+                steps.push(cx.eval(h.call(h.sym(names::ADD), &[u, c]))?);
+            }
+        }
+    }
     if deltas.is_empty() && steps.is_empty() {
         return Ok(None);
     }

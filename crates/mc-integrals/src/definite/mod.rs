@@ -395,7 +395,11 @@ fn solve_in<'h>(
             }
         }
         (p, q) => {
-            if let Some(r) = symbolic_range(cx, b, f, x, lo, hi, p, q)? {
+            let conditions = job.opts.conditions && !job.opts.inner;
+            if let Some((r, cs)) = symbolic_range(cx, b, f, x, lo, hi, p, q, conditions)? {
+                for c in cs {
+                    job.record(c);
+                }
                 return Ok(Some(r));
             }
             if p.is_some_and(|p| p != Pt::Fin(lo)) || q.is_some_and(|q| q != Pt::Fin(hi)) {
@@ -850,7 +854,8 @@ fn symbolic_range<'h>(
     hi: T<'h>,
     p: Option<Pt<'h>>,
     q: Option<Pt<'h>>,
-) -> Res<Option<T<'h>>> {
+    conditions: bool,
+) -> Res<Option<(T<'h>, Vec<T<'h>>)>> {
     // decision 2C4.3: symbolic (or complex) bounds only for antiderivatives continuous on the whole line
     let infinite = |p: Option<Pt<'h>>| matches!(p, Some(Pt::NegInf | Pt::PosInf));
     let Some(big) = antiderivative(cx, b, f, x, 0)? else { return Ok(None) };
@@ -876,7 +881,7 @@ fn symbolic_range<'h>(
             }
         };
         let (Some(a), Some(z)) = (at(cx, lo, p)?, at(cx, hi, q)?) else { return Ok(None) };
-        return Ok(Some(b.sub(z, a)));
+        return Ok(Some((b.sub(z, a), vec![])));
     }
     if !continuous(b, f, x) || !continuous(b, big, x) {
         // no critical point on the whole real line will do as well (`1/(1 + x^2)`)
@@ -885,7 +890,17 @@ fn symbolic_range<'h>(
             return Ok(None);
         }
         if !points::critical(cx, b, x, &zs, Pt::NegInf, Pt::PosInf)?.is_some_and(|c| c.is_empty()) {
-            return Ok(None);
+            // critical points that move with the parameters: the value with each of them outside the range
+            let Some(cs) = points::moving_points_outside(cx, b, x, &zs, lo, hi)? else { return Ok(None) };
+            if !conditions {
+                return Ok(None);
+            }
+            let a = subst(cx, b, big, x, lo)?;
+            let z = subst(cx, b, big, x, hi)?;
+            if is_failure(b, a) || is_failure(b, z) {
+                return Ok(None);
+            }
+            return Ok(Some((b.sub(z, a), cs)));
         }
     }
     let a = subst(cx, b, big, x, lo)?;
@@ -893,7 +908,7 @@ fn symbolic_range<'h>(
     if is_failure(b, a) || is_failure(b, z) {
         return Ok(None);
     }
-    Ok(Some(b.sub(z, a)))
+    Ok(Some((b.sub(z, a), vec![])))
 }
 
 /// Two finite real bounds whose order is not decided (symbols under assumptions): `F(q) - F(p)` when every
@@ -1064,7 +1079,24 @@ fn newton_leibniz<'h>(
     if !points::collect_with(b, f, x, &mut zs, true) || !points::collect_with(b, big, x, &mut zs, true) {
         return Ok(None);
     }
-    let Some(mut crit) = points::critical(cx, b, x, &zs, lo, hi)? else { return Ok(None) };
+    let Some(mut crit) = points::critical(cx, b, x, &zs, lo, hi)? else {
+        // critical points that move with the parameters: the value under the conditions that put them outside
+        if let (Pt::Fin(l), Pt::Fin(u)) = (lo, hi) {
+            if job.opts.conditions && !job.opts.inner {
+                if let Some(cs) = points::moving_points_outside(cx, b, x, &zs, l, u)? {
+                    let a = subst(cx, b, big, x, l)?;
+                    let z = subst(cx, b, big, x, u)?;
+                    if !is_failure(b, a) && !is_failure(b, z) {
+                        for c in cs {
+                            job.record(c);
+                        }
+                        return Ok(Some(b.sub(z, a)));
+                    }
+                }
+            }
+        }
+        return Ok(None);
+    };
     // the poles of tan, sec, cot, csc of linear arguments in f and F (the jumps of `atan(tan(x/2)/c)`-type
     // antiderivatives)
     for g in [f, big] {

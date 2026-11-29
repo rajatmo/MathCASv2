@@ -20,9 +20,8 @@ fn euler_maclaurin_for_indefinite_sums() {
     assert_eq!(ev(&mut e, "abs(n(rewrite(ff, k -> 10001) - rewrite(ff, k -> 10000) - polygamma(10000)/10001, 30)) < 10^-12"), "true");
     // a summand with a closed-form sum gives the same expansion as its closed form
     assert_eq!(ev(&mut e, "expand(asymptotic_sum(log(k)/k, k, [k, inf, 3]) - (log(k)^2/2 - log(k)/(2*k) + (1 - log(k))/(12*k^2)))"), "0");
-    // exponentially small terms, and orders outside the bounds: no answer
+    // orders outside the bounds: no answer
     for src in [
-        "asymptotic_sum(1/factorial(k), k, [k, inf, 2])",
         "asymptotic_sum(polygamma(k)/(k + 1), k, [k, inf, -1])",
         "asymptotic_sum(polygamma(k)/(k + 1), k, [k, inf, 31])",
     ] {

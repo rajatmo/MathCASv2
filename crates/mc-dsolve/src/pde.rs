@@ -75,7 +75,9 @@ pub(crate) fn solve<'h>(c: &mut Cx<'_, '_, '_, '_, 'h>, all: &[T<'h>], u: T<'h>,
     let f0 = c.subst(diff, &zeros)?;
     let f = c.simp(b.neg(f0))?;
     let sol = if order == 1 {
-        let (Some(a), Some(bb), Some(cc)) = (coef(c, (1, 0))?, coef(c, (0, 1))?, coef(c, (0, 0))?) else { return Ok(None) };
+        let (Some(a), Some(bb), Some(cc)) = (coef(c, (1, 0))?, coef(c, (0, 1))?, coef(c, (0, 0))?) else {
+            return nonlinear_first_order(c, *eq, diff, u, x, y, &syms);
+        };
         if a == b.zero() && bb == b.zero() {
             return Ok(None);
         }
@@ -123,6 +125,87 @@ pub(crate) fn solve<'h>(c: &mut Cx<'_, '_, '_, '_, 'h>, all: &[T<'h>], u: T<'h>,
         if !c.is_zero(e)? {
             return Ok(None);
         }
+    }
+    Ok(Some(Out::Sols(vec![vec![sol]])))
+}
+
+/// First-order equations that are not linear (Lagrange and Charpit; Sneddon, Elements of Partial Differential
+/// Equations, ch. 2, sections 4 and 10-13):
+/// - quasilinear and homogeneous with coefficients of u alone, `a(u) u_x + b(u) u_y = 0`: u is constant along
+///   the straight characteristics `y - (b/a) x = const`, so the general solution is the implicit relation
+///   `u = c(1)(y - x b(u)/a(u))`, handed to `solve` for u (which says why when it cannot be solved);
+/// - `F(u_x, u_y) = 0` without x, y or u: the complete integral `u = c(1) + a x + b(a) y` of Charpit's method
+///   (from `complete_integral`), checked by substitution.
+fn nonlinear_first_order<'h>(
+    c: &mut Cx<'_, '_, '_, '_, 'h>,
+    eq: T<'h>,
+    diff: T<'h>,
+    u: T<'h>,
+    x: T<'h>,
+    y: T<'h>,
+    syms: &[(T<'h>, (i64, i64))],
+) -> Res<Option<Out<'h>>> {
+    let b = c.b;
+    let h = b.heap();
+    let sym_of = |o: (i64, i64)| syms.iter().find(|s| s.1 == o).map(|s| s.0);
+    let (Some(p), Some(q)) = (sym_of((1, 0)), sym_of((0, 1))) else { return Ok(None) };
+    let s0 = sym_of((0, 0));
+    let uxy = h.app(u, &[x, y]);
+    let a = c.d(diff, p)?;
+    let a = c.simp(a)?;
+    let bq = c.d(diff, q)?;
+    let bq = c.simp(bq)?;
+    let pq = [p, q, x, y];
+    if c.free_all(a, &pq) && c.free_all(bq, &pq) {
+        // quasilinear: the rest must vanish
+        let zeros = [c.rule(p, b.zero()), c.rule(q, b.zero())];
+        let rest = c.subst(diff, &zeros)?;
+        if !c.is_zero(rest)? {
+            return Ok(None);
+        }
+        let Some(s0) = s0 else { return Ok(None) };
+        let back = |c: &mut Cx<'_, '_, '_, '_, 'h>, t: T<'h>| c.subst(t, &[c.rule(s0, uxy)]);
+        let xi = if !c.is_zero(a)? {
+            let r = back(c, b.div(bq, a))?;
+            c.simp(b.sub(y, b.mul(&[r, x])))?
+        } else if !c.is_zero(bq)? {
+            let r = back(c, b.div(a, bq))?;
+            c.simp(b.sub(x, b.mul(&[r, y])))?
+        } else {
+            return Ok(None);
+        };
+        let c1 = c.constant(1);
+        let implicit = c.equal(uxy, h.app(c1, &[xi]));
+        let solved = c.ev("solve", &[implicit, uxy])?;
+        // a failure says why the relation cannot be solved for u; solutions are not taken without a check
+        return Ok(if c.head_is(solved, "failure") { Some(Out::Term(solved)) } else { None });
+    }
+    // F(p, q) = 0
+    let mut others = vec![x, y];
+    others.extend(s0);
+    if !c.free_all(diff, &others) {
+        return Ok(None);
+    }
+    let ci = c.ev("complete_integral", &[eq, uxy, c.list(&[x, y])])?;
+    let Some(outer) = c.items(ci) else { return Ok(None) };
+    let [first] = outer.as_slice() else { return Ok(None) };
+    let Some(inner) = c.items(*first) else { return Ok(None) };
+    let [rule] = inner.as_slice() else { return Ok(None) };
+    let View::App { args: &[lhs, sol], .. } = h.view(*rule) else { return Ok(None) };
+    if lhs != uxy || !c.head_is(*rule, mc_api::names::RULE) {
+        return Ok(None);
+    }
+    // the check: the equation holds identically in the constants
+    let dx = c.d(sol, x)?;
+    let dy = c.d(sol, y)?;
+    let mut rules = vec![c.rule(p, dx), c.rule(q, dy)];
+    if let Some(s0) = s0 {
+        rules.push(c.rule(s0, sol));
+    }
+    let res = c.subst(diff, &rules)?;
+    let res = c.expand(res)?;
+    if !c.is_zero(res)? {
+        return Ok(None);
     }
     Ok(Some(Out::Sols(vec![vec![sol]])))
 }

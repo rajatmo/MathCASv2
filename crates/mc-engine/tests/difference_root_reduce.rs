@@ -65,8 +65,12 @@ fn hypergeometric_terms() {
             assert!(out.starts_with("difference_root((FormalY, FormalN)"), "{t}: {out}");
             reduces(&mut e, t, "", &out);
         }
-        // a pole or a zero of the leading coefficient at n >= 0: declined
-        assert!(ev(&mut e, "difference_root_reduce((n + 1)/(n - 1), n)").starts_with("difference_root_reduce("));
+        // a rational function whose recurrence stops at integers: values where it cannot reach (the pole n = 1 has
+        // none), checked against the terms on both sides
+        let out = ev(&mut e, "difference_root_reduce((n + 1)/(n - 1), n)");
+        assert!(out.contains("FormalY(-2) == 1/3, FormalY(0) == -1, FormalY(2) == 3"), "{out}");
+        assert_eq!(ev(&mut e, "dr = difference_root_reduce((n + 1)/(n - 1), n); every(select(range(-8, 8), j => j != 1), j => rewrite(dr, n -> j) == (j + 1)/(j - 1))"), "true");
+        // a zero of the leading coefficient at n >= 0 of a term that is not rational: declined
         assert!(ev(&mut e, "difference_root_reduce(binomial(n, 3), n)").starts_with("difference_root_reduce("));
     });
 }

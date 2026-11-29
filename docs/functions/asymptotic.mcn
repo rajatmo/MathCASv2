@@ -19,6 +19,12 @@
 # `direction: from_above` and `direction: from_below` give the expansion on one side of a finite point.
 
 #% item
+# An unevaluated integral is passed to `asymptotic_integrate`: an antiderivative without closed form at a finite point integrates the integrand's expansion term by term (constant of integration 0).
+
+#% item
+# An unevaluated `inverse_laplace_transform(F, s, t)` at `t -> 0` (from above) follows from the expansion of F at `s -> inf` by Watson's lemma read backwards: a term c s^(-a), a > 0, gives c t^(a - 1)/gamma(a). F must be built from s and numbers by sums, products and rational powers (then the branch of F analytic for large |s| is the one expanded); a term s^0 or a positive power (a delta at t = 0) leaves the call unevaluated.
+
+#% item
 # When the leading term cannot be found, the call stays unevaluated.
 
 #% section
@@ -74,6 +80,16 @@ asymptotic((3*x^3 + 5)/(x^2 - 1), x -> 1)
 limit(gamma(x)/asymptotic(gamma(x), x -> inf), x -> inf)
 #% output
 #= 1
+
+#% cell
+asymptotic(integrate(x^x, x), x -> 0)
+#% output
+#= x
+
+#% cell
+asymptotic(inverse_laplace_transform(1/(s*sqrt(s^3 + 1)), s, t), [t, 0, 5])
+#% output
+#= -16*t^(9/2)/(945*pi^(1/2)) + 4*t^(3/2)/(3*pi^(1/2))
 
 #% section
 # See also

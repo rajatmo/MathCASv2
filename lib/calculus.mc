@@ -41,6 +41,39 @@ fn calc_wave_aff(f) = rewrite(f, [
   triangle_wave(r_, u_) :> (if calc_range(r) then (r[1] + r[2])/2 + (r[2] - r[1])/2*triangle_wave(u) else triangle_wave(r, u))])
 fn calc_ranged_wave(f) = not (calc_wave_aff(f) === f)
 rule function_injective(f_, rest___) := apply(function_injective, join([calc_wave_aff(f)], rest)) when calc_ranged_wave(f)
+# sin(a x + b) and cos(a x + b) on the integers, a != 0 and b rational: sin u = sin v exactly when u - v or u + v - pi
+# is a multiple of 2 pi (sin u - sin v = 2 cos((u + v)/2) sin((u - v)/2)); for integers m != n, a (m - n) and a (m + n) + 2 b - pi are rational and,
+# pi being irrational, nonzero multiples of pi only if 0, so sin is injective. cos u = cos v when u - v or u + v is a
+# multiple of 2 pi: a (m + n) + 2 b = 0 has integer solutions m != n exactly when -2 b/a is an integer
+fn calc_inj_trig_int(f, x) = {
+  let g = f[1]
+  let a = if not is_atom(g) and length(g) == 1 and (head(g) === sin or head(g) === cos) and is_polynomial(g[1], x) and exponent(g[1], x) == 1 then coefficient(g[1], x, 1) else null
+  let b = if a === null then null else expand(g[1] - a*x)
+  if a === null or not is_rational(a) or not is_rational(b) or a == 0 then null else if head(g) === sin then true else not is_integer(-2*b/a)
+}
+rule function_injective(f_, x_) := calc_inj_trig_int(f, x) when is_symbol(x) and is_list(f) and length(f) == 2 and f[2] === element(x, integers) and not (calc_inj_trig_int(f, x) === null)
+# the periods of the twelve Jacobi functions pq(a z + b, m) for a real parameter m other than 0 and 1 (DLMF 22.4.3):
+# sn, cd, dc, ns have 4K and 2iK'; cn, sd, ds, nc have 4K and 2K + 2iK'; dn, cs, sc, nd have 2K and 4iK', with
+# K = elliptic_k(m), K' = elliptic_k(1 - m). For m > 1 the reciprocal-modulus transformation (DLMF 22.17.2-4:
+# sn(u, k) = sn(k u, 1/k)/k, cn(u, k) = dn(k u, 1/k), dn(u, k) = cn(k u, 1/k)) exchanges the letters c and d, so
+# pq at m has the periods of the exchanged function at 1/m divided by sqrt(m), with K'(1/m)/sqrt(m) = elliptic_k(1 -
+# m) (DLMF 19.7.5). Over the reals the first period; over the complexes both, divided by a.
+fn calc_jac_class(nm) = if member([jacobi_sn, jacobi_cd, jacobi_dc, jacobi_ns], nm) then 1 else if member([jacobi_cn, jacobi_sd, jacobi_ds, jacobi_nc], nm) then 2 else if member([jacobi_dn, jacobi_cs, jacobi_sc, jacobi_nd], nm) then 3 else 0
+fn calc_jac_swap(nm) = rewrite(nm, [jacobi_cn -> jacobi_dn, jacobi_dn -> jacobi_cn, jacobi_cd -> jacobi_dc, jacobi_dc -> jacobi_cd, jacobi_nc -> jacobi_nd, jacobi_nd -> jacobi_nc, jacobi_sc -> jacobi_sd, jacobi_sd -> jacobi_sc, jacobi_cs -> jacobi_ds, jacobi_ds -> jacobi_cs])
+fn calc_jac_periods(f, z) = {
+  let ok = not is_atom(f) and length(f) == 2 and is_symbol(head(f)) and calc_jac_class(head(f)) > 0 and is_numeric(f[2]) and is_real(f[2]) and not (f[2] == 0) and not (f[2] == 1) and is_polynomial(f[1], z) and exponent(f[1], z) == 1 and is_numeric(coefficient(f[1], z, 1))
+  if not ok then null else {
+    let m = f[2]
+    let a = coefficient(f[1], z, 1)
+    let cl = if m < 1 then calc_jac_class(head(f)) else calc_jac_class(calc_jac_swap(head(f)))
+    let k = if m < 1 then elliptic_k(m) else elliptic_k(1/m)/sqrt(m)
+    let kp = elliptic_k(1 - m)
+    let pr = if cl == 1 then [4*k, 2*im*kp] else if cl == 2 then [4*k, 2*k + 2*im*kp] else [2*k, 4*im*kp]
+    [a, pr]
+  }
+}
+rule function_period(f_, z_, dom_) := (calc_jac_periods(f, z)[2]/calc_jac_periods(f, z)[1]) when dom === complexes and is_symbol(z) and not (calc_jac_periods(f, z) === null)
+rule function_period(f_, z_) := calc_jac_periods(f, z)[2][1]/abs(calc_jac_periods(f, z)[1]) when is_symbol(z) and not (calc_jac_periods(f, z) === null) and is_real(calc_jac_periods(f, z)[1])
 rule function_convexity(f_, rest___) := apply(function_convexity, join([calc_wave_aff(f)], rest)) when calc_ranged_wave(f)
 rule function_monotonicity(f_, rest___) := apply(function_monotonicity, join([calc_wave_aff(f)], rest)) when calc_ranged_wave(f)
 rule function_sign(f_, rest___) := apply(function_sign, join([calc_wave_aff(f)], rest)) when calc_ranged_wave(f)
@@ -189,6 +222,52 @@ rule alternating_factorial(m_) := e*gamma(m + 2)*gamma(-m - 1, 1) - cos(pi*m)*(1
 # the sign for z > 0: a(z) = I(z) - c cos(pi z) with I(z) = integrate(exp(-t) t^(z + 1)/(1 + t), [t, 0, inf]) and c =
 # I(0) = 1 + e exp_integral_ei(-1) > 0; I'' > 0, so I' increases from I'(0) = integrate(exp(-t) t log(t)/(1 + t), [t, 0,
 # inf]) = 0.03297... > 0, hence I(z) > c >= c cos(pi z) for z > 0: positive wherever the conditions give z > 0
+# function_sign((-1)^p, vars, integers) for a polynomial p with integer coefficients: the parity of p(v) depends only
+# on v modulo 2, so the residues {0, 1}^n decide it: 1 when every residue gives an even exponent, -1 when every one
+# gives an odd one, indeterminate when both occur
+fn calc_sign_parity(f, vs) = {
+  let p = expand(f[2])
+  if not (f[1] === -1) or not is_polynomial(p, vs) or not every(flatten([coefficient_list(p, vs)]), is_integer) then null else {
+    let vals = map(t => mod(rewrite(p, map_thread((v, a) => v -> a, [vs, t])), 2), tuples([0, 1], length(vs)))
+    if every(vals, v => v == 0) then 1 else if every(vals, v => v == 1) then -1 else indeterminate
+  }
+}
+# function_sign(f or [f, cond], vars, integers) for a polynomial f and polynomial conditions: whether an integer point
+# has f < 0 (or f > 0) is decided when the real set {f <= 0 and closure of cond} is bounded: its box (minimize and
+# maximize of each variable over it, by the cylindrical decomposition) holds every integer point with f < 0, and the
+# points of the box are tested exactly. No such point gives 1 (f >= 0 at every integer point), none with f > 0 gives
+# -1, points of both kinds give indeterminate; an unbounded set leaves the question open
+fn calc_sign_close(c) = rewrite(c, [less(a_, b_) :> a <= b, greater(a_, b_) :> a >= b, unequal(a_, b_) :> true])
+fn calc_sign_int_side(f, c, vs, s) = {
+  let reg = calc_sign_close(c) and s*f <= 0
+  let lo = map(v => check(minimize([v, reg], vs), null), vs)
+  let hi = map(v => check(maximize([v, reg], vs), null), vs)
+  let ok = every(join(lo, hi), r => is_list(r) and length(r) == 2 and is_numeric(r[1]) and is_real(r[1]) and not (abs(r[1]) === inf))
+  # an unbounded set: a witness among the small integer points still proves that such a point exists
+  let hit = p => {
+    let rs = map_thread((v, a) => v -> a, [vs, p])
+    rewrite(s*f, rs) < 0 and rewrite(c, rs) === true
+  }
+  if not ok then (if length(vs) <= 3 and some(tuples(map(v => range(-4, 4), vs)), hit) then true else null) else {
+    let box = map(i => [ceiling(lo[i][1]), floor(hi[i][1])], range(length(vs)))
+    let size = fold((a, b) => a*b, 1, map(bx => max(0, bx[2] - bx[1] + 1), box))
+    if size > 20000 then null else {
+      let pts = if size == 0 then [] else tuples(map(bx => range(bx[1], bx[2]), box))
+      some(pts, hit)
+    }
+  }
+}
+fn calc_sign_int(fc, vs) = {
+  let f = if is_list(fc) then fc[1] else fc
+  let c = if is_list(fc) then fc[2] else true
+  if not is_polynomial(f, vs) or length(vs) < 2 then null else {
+    let neg = calc_sign_int_side(f, c, vs, 1)
+    let pos = if neg === false then null else calc_sign_int_side(f, c, vs, -1)
+    if neg === false then 1 else if pos === false then -1 else if neg === true and pos === true then indeterminate else null
+  }
+}
+rule function_sign(fc_, vs_, dom_) := calc_sign_int(fc, vs) when dom === integers and is_list(vs) and every(vs, is_symbol) and (not is_list(fc) or length(fc) == 2) and not (calc_sign_int(fc, vs) === null)
+rule function_sign(f_, vs_, dom_) := calc_sign_parity(f, if is_list(vs) then vs else [vs]) when dom === integers and not is_atom(f) and head(f) === pow and (is_symbol(vs) or is_list(vs) and every(vs, is_symbol)) and not (calc_sign_parity(f, if is_list(vs) then vs else [vs]) === null)
 rule function_sign(fc_, z_) := 1 when is_list(fc) and length(fc) == 2 and fc[1] === alternating_factorial(z) and is_symbol(z) and reduce(fc[2] and z <= 0, z) === false
 rule alternating_factorial(m_) := e*gamma(m + 2)*gamma(-m - 1, 1) - cos(pi*m)*(1 + e*exp_integral_ei(-1)) when head(m) === interval or head(m) === centered_interval
 rule alternating_factorial(m_) := around(alternating_factorial(m[1]), abs(n(pi*sin(pi*m[1])*(1 + e*exp_integral_ei(-1))) + n_integrate(exp(-calc_af_t)*calc_af_t^(m[1] + 1)*log(calc_af_t)/(1 + calc_af_t), [calc_af_t, 0, inf]))*m[2]) when head(m) === around and is_real(m[1]) and m[1] > -2
@@ -198,6 +277,14 @@ rule alternating_factorial(m_) := around(alternating_factorial(m[1]), abs(n(pi*s
 # gamma(m + r)/(gamma(m + 1) gamma(r)) (digamma(m + r) - digamma(r)); hyper_harmonic_number(r, m, s): from
 # H(0, m) = 1/m^s
 rule hyper_harmonic_number(r_, m_) := (if r == 0 then 1/m else binomial(m + r - 1, r - 1)*(harmonic_number(m + r - 1) - harmonic_number(r - 1))) when calc_count(r) and calc_count(m) and not (r == 0 and m == 0)
+# machine numbers with |m| or |r| above 150: gamma(m + r) and gamma(m + 1) overflow machine numbers (gamma(171.6) >
+# 10^308) although their quotient does not, so the gamma form is evaluated at 30 digits at the exact values of the
+# machine numbers and rounded back
+rule hyper_harmonic_number(r_, m_) := {
+  let rx = rationalize(r, 0)
+  let mx = rationalize(m, 0)
+  set_precision(n(gamma(mx + rx)/(gamma(mx + 1)*gamma(rx))*(digamma(mx + rx) - digamma(rx)), 30), machine_precision)
+} when calc_inexact([r, m]) and every([r, m], u => is_real(u) and (is_exact(u) or precision(u) === machine_precision)) and (abs(m) > 150 or abs(r) > 150)
 rule hyper_harmonic_number(r_, m_) := gamma(m + r)/(gamma(m + 1)*gamma(r))*(digamma(m + r) - digamma(r)) when calc_inexact([r, m])
 # an interval or centered_interval argument: in interval (ball) arithmetic, for an integer order r >= 1 by (m + 1) ...
 # (m + r - 1)/(r - 1)! (psi(m + r) - psi(r)) (one occurrence of m in each factor, so an interval of m > -1 gives the
@@ -210,6 +297,18 @@ rule hyper_harmonic_number(r_, m_) := calc_around(x => hyper_harmonic_number(r, 
 rule hyper_harmonic_number(r_, m_) := calc_around(x => hyper_harmonic_number(x, m), r) when head(r) === around and is_numeric(m) and is_real(r[1]) and calc_around_ok(x => hyper_harmonic_number(x, m), r)
 # the empty running sum: H(r, 0) = 0 (also the value of the gamma form for r not an integer <= 0)
 rule hyper_harmonic_number(r_, m_) := 0 when m === 0 and not (is_integer(r) and r <= 0) and not calc_inexact([r])
+# the series at m -> inf (x = m, an order k): the gamma form, whose quotient gamma(m + r)/gamma(m + 1) Stirling's
+# series expands (calc_st_expand: m^(r - 1) times powers of 1/m, DLMF 5.11.13, |ph m| < pi) and whose digamma(m + r)
+# its expansion log(m) - ... (DLMF 5.15.8); the terms m^-p log(m)^j with p <= k
+fn calc_hhn_inf(r, x, k) = {
+  let st = calc_st_expand(gamma(x + r)/(gamma(x + 1)*gamma(r))*(digamma(x + r) - digamma(r)), x, k + 2, "all", 0)
+  if st === null then null else {
+    let pw = v => calc_st_pow(rewrite(v, log(x) -> calc_hhn_l), x)
+    let kept = select(st[2], v => is_numeric(pw(v)) and pw(v) + st[3] >= -k)
+    if length(kept) == 0 or not free_of(kept, series) then null else expand(st[1]*total(kept))
+  }
+}
+rule series(h_, x_, x0_, k_) := calc_hhn_inf(h[1], x, k) when not is_atom(h) and head(h) === hyper_harmonic_number and length(h) == 2 and h[2] === x and is_symbol(x) and x0 === inf and is_numeric(h[1]) and is_real(h[1]) and h[1] > 0 and not is_integer(h[1]) and is_integer(k) and not (calc_hhn_inf(h[1], x, k) === null)
 rule hyper_harmonic_number(r_, m_, s_) := harmonic_number(m, s) when r === 1
 rule hyper_harmonic_number(r_, m_, s_) := {
   var c = map(k => 1/k^s, range(m))
@@ -384,7 +483,32 @@ fn calc_order(kind, f, g, spec, dir, assm) = if is_list(spec[1]) then calc_order
 fn calc_curves(n) = if n == 0 then [[]] else flat_map(rest_c => flat_map(k => map(c => join([[c, k]], rest_c), [1, 3]), [1/2, 1, 2]), calc_curves(n - 1))
 fn calc_order_multi(kind, f, g, spec, assm) = {
   let sep = calc_order_sep(kind, f, g, spec, assm)
-  if sep === null then calc_order_curves(kind, f, g, spec, assm) else sep
+  let allinf = spec[2] === inf or is_list(spec[2]) and length(spec[2]) == length(spec[1]) and every(spec[2], a => a === inf)
+  let dom = if sep === null and allinf then calc_order_dom(kind, f, g, spec[1]) else null
+  if not (sep === null) then sep else if not (dom === null) then dom else calc_order_curves(kind, f, g, spec, assm)
+}
+# calc_order_dom(kind, f, g, vs): a proof at [x1, ..., xn] -> inf (every variable growing) for f/g = N/D with
+# polynomials N, D and D of positive coefficients only. A monomial x^a of N is dominated by a monomial x^b of D when
+# b >= a in every variable; then |c x^a|/D <= |c| x^a/(d x^b) = (|c|/d)/x^(b - a) for x_i > 0, which tends to 0 when
+# b != a and stays bounded when b = a. So N/D -> 0 when every monomial of N is strictly dominated, N/D is bounded
+# when every one is dominated, and N/D -> 1 when every monomial of N - D is strictly dominated. Only true is
+# answered (null otherwise): the curves then decide
+fn calc_dom_by(a, b, strict) = every(range(length(a)), i => b[i] >= a[i]) and (not strict or some(range(length(a)), i => b[i] > a[i]))
+fn calc_order_dom(kind, f, g, vs) = {
+  let q = together(f/g)
+  let nn = expand(numerator(q))
+  let dd = expand(denominator(q))
+  if not (is_polynomial_expression(nn, vs) and is_polynomial_expression(dd, vs)) then null else {
+    let dm = coefficient_rules(dd, vs)
+    if not every(dm, r => is_numeric(r[2]) and is_real(r[2]) and r[2] > 0) then null else {
+      let dexp = map(r => r[1], dm)
+      let dominated = (p, strict) => p === 0 or every(coefficient_rules(p, vs), r => is_numeric(r[2]) and some(dexp, b => calc_dom_by(r[1], b, strict)))
+      if kind === o_small then (if dominated(nn, true) then true else null)
+      else if kind === o_big then (if dominated(nn, false) then true else null)
+      else if kind === equivalent then (if dominated(expand(nn - dd), true) then true else null)
+      else null
+    }
+  }
 }
 
 # calc_order_sep(kind, f, g, spec, assm): the relation at [x1, ..., xn] -> [a1, ..., an] (or -> a for all) when the
@@ -1154,10 +1278,42 @@ rule series_coefficient(f_, [x_, x0_, n_], options(method -> mm_)) := series_coe
 # several variables in turn, an order symbolic: the coefficient in the first, then in the others (its conditions are
 # free of the later variables)
 fn calc_sc_spec(sp) = is_list(sp) and length(sp) == 3 and is_symbol(sp[1]) and is_numeric(sp[2]) and not (sp[2] === inf) and (is_symbol(sp[3]) or is_integer(sp[3]))
-fn calc_sc_multi(f, sps) = fold((g, sp) => if g === null then null else {
-  let r = series_coefficient(g, sp)
-  if free_of(r, series_coefficient) then r else null
-}, f, sps)
+fn calc_sc_multi(f, sps) = {
+  let s = fold((g, sp) => if g === null then null else {
+    let r = series_coefficient(g, sp)
+    if free_of(r, series_coefficient) then r else null
+  }, f, sps)
+  if s === null then calc_sc_separable(f, sps) else s
+}
+# a sum of products of functions of one variable each: exp of a sum split into a product, sin, cos, sinh, cosh of an
+# argument in several of the variables written with exponentials (identities); then each term's coefficient is the
+# product of the one-variable coefficients (the Cauchy product of series in independent variables), the piecewise
+# factors joined into one piecewise
+fn calc_sc_separable(f, sps) = {
+  let vs = map(sp => sp[1], sps)
+  let multi = u => length(select(vs, v => not free_of(u, v))) > 1
+  let g0 = rewrite(f, [sin(u_) :> (if multi(u) then (exp(im*u) - exp(-im*u))/(2*im) else sin(u)),
+    cos(u_) :> (if multi(u) then (exp(im*u) + exp(-im*u))/2 else cos(u)),
+    sinh(u_) :> (if multi(u) then (exp(u) - exp(-u))/2 else sinh(u)),
+    cosh(u_) :> (if multi(u) then (exp(u) + exp(-u))/2 else cosh(u))])
+  let terms = calc_terms(expand(g0))
+  # the factors of a term, an exponential of a sum taken apart (exp(x) exp(y^2) would be joined again as a product)
+  let pieces = u => if not is_atom(u) and head(u) === pow and u[1] === e and multi(u) then map(exp, calc_terms(expand(u[2]))) else [u]
+  let split = t => {
+    let fs = flatten(map(pieces, calc_factors(t)), 1)
+    if some(fs, multi) then null else map(v => fold((a, b) => a*b, 1, select(fs, u => not free_of(u, v))), vs)
+  }
+  let parts = map(split, terms)
+  if some(parts, p => p === null) then null else {
+    let one = (t, p) => {
+      let c = fold((a, b) => a*b, 1, select(flatten(map(pieces, calc_factors(t)), 1), u => every(vs, v => free_of(u, v))))
+      let rs = map(i => series_coefficient(p[i], sps[i]), range(length(vs)))
+      if some(rs, r => not free_of(r, series_coefficient)) or some(vs, v => not free_of(c, v)) then null else piecewise_expand(c*fold((a, b) => a*b, 1, rs))
+    }
+    let ts = map(i => one(terms[i], parts[i]), range(length(terms)))
+    if some(ts, r => r === null) then null else calc_total(ts)
+  }
+}
 rule series_coefficient(f_, specs__) := calc_sc_tidy(calc_sc_multi(f, specs)) when not (head(f) === series_data) and length(specs) >= 2 and every(specs, calc_sc_spec) and some(specs, sp => is_symbol(sp[3])) and calc_sc_multi(f, specs) !== null
 
 # --- polynomial structure: factor_list, factor_terms, exponent, collect, cyclotomic, polynomial_reduce,
@@ -1877,6 +2033,13 @@ fn calc_sexp(e, x, n) = {
   if s === null or not free_of(s, series) then null else exp(g)*s
 }
 rule series(e_, x_, x0_, n_) := calc_sexp(e, x, n) when x0 === inf and is_symbol(x) and is_integer(n) and not free_of(e, exp(_)) and not (calc_sexp(e, x, n) === null)
+# asin(x) and acos(x) at inf or -inf in the form that holds in every direction off the real axis: with s =
+# sqrt(-x^2)/x (i below the axis and for x > 0, -i above it and for x < 0), asin x = s (-(1/2) log(-4 x^2) +
+# sum_k binomial(2k, k)/(2k 4^k) x^(-2k)), from asin z = -i asinh(i z) (DLMF 4.23.16), the large-argument
+# expansion of asinh (Abramowitz and Stegun 4.6.31) and the oddness of asin; acos = pi/2 - asin (DLMF 4.23.19)
+fn calc_asin_inf(x, n) = (-x^2)^(1/2)/x*(-(1/2)*log(-4*x^2) + ds_sum(j => binomial(2*j, j)/(2*j*4^j)*x^(-2*j), 1, floor(n/2)))
+rule series(e_, x_, x0_, n_) := calc_asin_inf(x, n) + O(x^(-2*floor(n/2) - 2)) when (x0 === inf or x0 === -inf) and is_symbol(x) and e === asin(x) and is_integer(n) and n >= 0
+rule series(e_, x_, x0_, n_) := pi/2 - calc_asin_inf(x, n) + O(x^(-2*floor(n/2) - 2)) when (x0 === inf or x0 === -inf) and is_symbol(x) and e === acos(x) and is_integer(n) and n >= 0
 rule series(r_, a_, a0_, n_) := calc_root_series(r[1], r[2], a, a0, n) when not is_atom(r) and head(r) === root and length(r) == 2 and is_integer(r[2]) and is_symbol(a) and is_integer(n) and n >= 0 and is_numeric(a0) and not (calc_root_series(r[1], r[2], a, a0, n) === null)
 
 # --- root sums in a parameter: integrals and series term by term ---
@@ -2053,6 +2216,39 @@ rule bilateral_laplace_transform(e_, t_, s_) := bilateral_laplace_transform(calc
 # the Mellin kernel x^(t - 1) on (0, inf): a mass at a symbolic point a gives g(a) a^(t - 1) heaviside_theta(a) (0
 # for a < 0; a numeric point is the table's)
 rule mellin_transform(f_, x_, t_) := calc_mass_int(f*x^(t - 1), [x, 0, inf]) when is_symbol(x) and not (calc_mass(f, x) === null) and not is_numeric(calc_mass(f, x)[2])
+
+# --- integrals of the spline of interpolation(...): integrate(interpolated(xs, ys, ms)(x), [x, a, b]) ---
+
+# The spline is on [x_i, x_(i+1)] (step h, A = (x_(i+1) - x)/h, B = 1 - A) the cubic A y_i + B y_(i+1) + ((A^3 - A)
+# m_i + (B^3 - B) m_(i+1)) h^2/6 with m the second derivatives at the nodes (de Boor, A Practical Guide to Splines,
+# 2001, ch. IV); its antiderivative in x is h (-A^2 y_i/2 + B^2 y_(i+1)/2 + h^2/6 (-(A^4/4 - A^2/2) m_i + (B^4/4 -
+# B^2/2) m_(i+1))), so the integral over [a, b] within the nodes is the sum over the pieces of the differences of
+# that cubic's antiderivative at the ends of each piece cut to [a, b]. Only the spline form (a list of second
+# derivatives, no derivative order) with numeric ends inside the nodes; otherwise null.
+fn calc_ip_anti(xs, ys, ms, i, x) = {
+  let h = xs[i + 1] - xs[i]
+  let a = (xs[i + 1] - x)/h
+  let bb = 1 - a
+  h*(-a^2*ys[i]/2 + bb^2*ys[i + 1]/2 + h^2/6*(-(a^4/4 - a^2/2)*ms[i] + (bb^4/4 - bb^2/2)*ms[i + 1]))
+}
+fn calc_ip_int(e, s) = {
+  let x = s[1]
+  let hd = if is_atom(e) or is_atom(head(e)) then null else head(e)
+  let ok = not (hd === null) and head(hd) === interpolated and length(hd) == 3 and length(e) == 1 and e[1] === x and is_list(hd[1]) and is_list(hd[2]) and is_list(hd[3]) and length(hd[1]) >= 2 and length(hd[1]) == length(hd[2]) and length(hd[1]) == length(hd[3]) and is_numeric(s[2]) and is_numeric(s[3])
+  if not ok then null else {
+    let xs = hd[1]
+    let ys = hd[2]
+    let ms = hd[3]
+    let lo = min(s[2], s[3])
+    let hi = max(s[2], s[3])
+    let sg = if s[2] <= s[3] then 1 else -1
+    if not (every(join(xs, ys, ms), is_number) and lo >= xs[1] and hi <= xs[length(xs)]) then null else {
+      let parts = map(i => if xs[i + 1] <= lo or xs[i] >= hi then 0 else calc_ip_anti(xs, ys, ms, i, min(hi, xs[i + 1])) - calc_ip_anti(xs, ys, ms, i, max(lo, xs[i])), range(length(xs) - 1))
+      sg*calc_total(parts)
+    }
+  }
+}
+rule integrate(e_, s_) := calc_ip_int(e, s) when is_list(s) and length(s) == 3 and is_symbol(s[1]) and not is_atom(e) and not (calc_ip_int(e, s) === null)
 
 # --- truncate_sum, convolve, dt, inverse_function ---
 
@@ -2995,7 +3191,50 @@ fn calc_hilbert(f, t, s, asm) = {
   let a = if calc_free_all(f, join(steps, [dirac_delta])) then calc_hilbert_osc(f, t, s, asm) else null
   let b = if not (a === null) then a else if asm === automatic then calc_hilbert_old(f, t, s) else assuming(asm, calc_hilbert_old(f, t, s))
   let c = if b === null and not calc_free_all(f, steps) then calc_hilbert_box(f, t, s) else b
-  if c === null and calc_free_all(f, join(steps, [dirac_delta])) then calc_hilbert_fourier(f, t, s) else c
+  let e = if c === null and calc_free_all(f, join(steps, [dirac_delta])) then calc_hilbert_fourier(f, t, s) else c
+  if e === null and not calc_free_all(f, [atan, acot]) and calc_free_all(f, join(steps, [dirac_delta])) then calc_hilbert_deriv(f, t, s, asm) else e
+}
+# 5. Through the derivative: f with inverse tangents of rational arguments, f -> 0 at both infinities and f' rational.
+#    Its derivative as a distribution is f' plus J dirac_delta(t - p) at each real point p where f jumps by J (the
+#    real zeros and poles of the arguments: acot(u) jumps by pi where u changes sign through 0, atan(u) where u
+#    changes sign through a pole), and H(f') = (H f)' (King, Hilbert Transforms I, 4.6), so H f is the antiderivative
+#    of H(f') = H_rat(f') + sum J/(pi (s - p)) that vanishes at infinity: the log terms (J/pi) log(abs(s - p)),
+#    written (J/(2 pi)) log((s - p)^2) for real s, and the constant from the limit at inf (the same at -inf, else
+#    null). f' with real poles (a delta function in H(f')) declines.
+fn calc_hb_jumps(f, t) = {
+  let args = flat_map(g => [numerator(together(g[1])), denominator(together(g[1]))], calc_hb_calls(f, [atan, acot]))
+  if not every(args, a => is_polynomial_expression(a, t)) then null else {
+    let pts = union(flat_map(a => if free_of(a, t) then [] else map(r => rewrite(t, r), solve(a == 0, t, reals)), args))
+    if not every(pts, p => is_numeric(p) and is_real(n(p))) then null
+    else select(map(p => [p, simplify(limit(f, t -> p, direction: from_above) - limit(f, t -> p, direction: from_below))], pts), pj => not (pj[2] === 0))
+  }
+}
+fn calc_hilbert_deriv(f, t, s, asm) = {
+  let df = together(simplify(d(f, t)))
+  let ok = is_polynomial_expression(numerator(df), t) and is_polynomial_expression(denominator(df), t) and limit(f, t -> inf) === 0 and limit(f, t -> -inf) === 0
+  let js = if ok then calc_hb_jumps(f, t) else null
+  let hr = if js === null or not every(js, pj => is_numeric(pj[2])) then null else calc_hb_rat(df, t, s, asm)
+  if hr === null or not free_of(hr, dirac_delta) then null else {
+    let g0 = integrate(hr, s) + calc_total(map(pj => pj[2]/(2*pi)*log((s - pj[1])^2), js))
+    # the logarithms of conjugate factors (log(s - im) + log(s + im)) combined into one of a real argument, kept
+    # when it agrees with the sum at real sample points (the combination is exact for real s)
+    let g1 = calc_hb_log1(simplify(g0))
+    let same = every([37/100, -19/10, 13/3], q => abs(n(rewrite(g1 - g0, s -> q))) < 10^-12)
+    let g = if same then g1 else g0
+    let c1 = limit(g, s -> inf)
+    let c2 = limit(g, s -> -inf)
+    if calc_hb_vanishes(g, c1, c2) then calc_hb_log1(simplify(g - c1)) else null
+  }
+}
+# the antiderivative g has the same finite limit c1 = c2 at both infinities
+fn calc_hb_vanishes(g, c1, c2) = free_of(g, integrate) and is_numeric(c1) and is_numeric(c2) and (simplify(c1 - c2) === 0)
+# a sum of logarithms with numeric coefficients written as one c log(R) (R rational), as the tables write it
+fn calc_hb_log1(g) = {
+  let ts = calc_terms(expand(g))
+  let cs = map(u => calc_num_part(u), ts)
+  let c = if length(ts) > 0 then cs[1] else 0
+  let ok = length(ts) > 1 and every(ts, u => head(u/calc_num_part(u)) === log) and every(cs, q => is_rational(q/c))
+  if not ok then g else c*log(simplify(product(map(u => (u/calc_num_part(u))[1]^(calc_num_part(u)/c), ts))))
 }
 # 4. Through the Fourier transform: H is the multiplier im sign(w) on the transform with the kernel exp(im w t)
 #    (H exp(im a t) = -im sign(a) exp(im a s), King, Hilbert Transforms I, 4.2), so H f = inverse_fourier_transform(im
@@ -3372,6 +3611,56 @@ fn calc_asy_osc(f, x, x0, n) = if n > 6 then null else {
 }
 rule asymptotic(f_, s_) := calc_asy_osc(f, s[1], s[2], 0) when is_match(s, _ -> _) and is_symbol(s[1]) and (s[2] === inf or s[2] === -inf) and not (calc_asy_osc(f, s[1], s[2], 0) === null)
 
+# an unevaluated integral: asymptotic_integrate of it (an antiderivative without closed form at a finite point by its
+# integrand's expansion, x^x = 1 + x log(x) + ..., integrated term by term; the constant of integration 0)
+fn calc_asy_int(f, s) = {
+  let v = asymptotic_integrate(f[1], f[2], s)
+  if free_of(v, asymptotic_integrate) and free_of(v, integrate) and free_of(v, series) and not is_failure(v) then v else null
+}
+rule asymptotic(f_, s_) := calc_asy_int(f, s) when not is_atom(f) and head(f) === integrate and length(f) == 2 and (is_match(s, _ -> _) or is_list(s) and length(s) == 3) and is_symbol(s[1]) and (is_symbol(f[2]) and f[2] === s[1] or is_list(f[2]) and length(f[2]) == 3 and not (f[2][1] === s[1])) and not (calc_asy_int(f, s) === null)
+
+# an unevaluated inverse Laplace transform at t -> 0: Watson's lemma read backwards (Doetsch, Introduction to the
+# Theory and Application of the Laplace Transformation (1974), Theorem 37.1). When F(s) ~ sum c_j s^(-a_j), a_j > 0,
+# as s -> inf in a sector |arg s| < pi/2 + d, with F analytic there for large |s|, the inverse transform is
+# f(t) ~ sum c_j t^(a_j - 1)/gamma(a_j) as t -> 0 from above. F is taken algebraic in s (sums, products and rational
+# powers of s and numbers): its singular points are finitely many, so the branch of F analytic for large |s| that
+# the expansion at s -> +inf describes meets the condition. A term c s^0 or a positive power (a delta at t = 0) gives
+# no answer
+fn calc_alg_in(f, s) = if is_atom(f) then f === s or is_numeric(f) else if head(f) === add or head(f) === mul then every(apply(list, f), u => calc_alg_in(u, s)) else if head(f) === pow then is_rational(f[2]) and calc_alg_in(f[1], s) else false
+# calc_watson(f, s, n): [[a_j], [c_j]] of the expansion of f at s -> inf to s^-(n + 1); null when a term is not of
+# that form
+fn calc_watson(f, s, n) = {
+  let ser = normal(series(f, s, inf, n + 1))
+  if not free_of(ser, series) or not free_of(ser, O) or not free_of(ser, failure) then null else {
+    let ts = select(calc_terms(expand(ser)), u => not (u === 0))
+    let ex = map(u => simplify(-s*d(u, s)/u), ts)
+    let cs = map(i => simplify(ts[i]*s^ex[i]), range(length(ts)))
+    if some(range(length(ts)), i => not (is_numeric(ex[i]) and is_real(ex[i]) and ex[i] > 0 and free_of(cs[i], s))) then null
+    else [ex, cs]
+  }
+}
+fn calc_watson_value(w, t, lead) = {
+  let ix = sort_by(range(length(w[1])), i => w[1][i])
+  let use = if lead then take(ix, 1) else ix
+  calc_total(map(i => w[2][i]*t^(w[1][i] - 1)/gamma(w[1][i]), use))
+}
+# the leading term: the expansion to s^-(n + 1) for n = 0, 2, 4, ..., 12 until a term appears
+fn calc_watson_lead(f, s, t, n) = if n > 12 then null else {
+  let w = calc_watson(f, s, n)
+  if w === null then null else if length(w[1]) == 0 then calc_watson_lead(f, s, t, n + 2) else calc_watson_value(w, t, true)
+}
+fn calc_asy_ilt(f, sp) = {
+  let s = f[2]
+  let t = f[3]
+  if not (sp[1] === t) or not (sp[2] === 0) or not calc_alg_in(f[1], s) then null
+  else if is_match(sp, _ -> _) then calc_watson_lead(f[1], s, t, 0)
+  else {
+    let w = calc_watson(f[1], s, sp[3])
+    if w === null then null else calc_watson_value(w, t, false)
+  }
+}
+rule asymptotic(f_, s_) := calc_asy_ilt(f, s) when not is_atom(f) and head(f) === inverse_laplace_transform and length(f) == 3 and is_symbol(f[2]) and is_symbol(f[3]) and (is_match(s, _ -> _) or is_list(s) and length(s) == 3 and is_integer(s[3]) and s[3] >= 0) and not (calc_asy_ilt(f, s) === null)
+
 # --- series of an unevaluated definite integral in a parameter ---
 
 # series(integrate(g, [t, lo, hi]), a, a0, n) with g, lo and hi entire in all their variables (sums, products,
@@ -3399,9 +3688,26 @@ rule discrete_min_limit(f_, spec_) := calc_dlim_iter(f, spec, min) when not is_l
 # + sum_(k >= 2) (-1)^k B_k(d) / (k (k - 1) (c x)^(k - 1)) (Stirling's series, generalized to the shift d by the
 # Bernoulli polynomials: DLMF 5.11.8). f must be a product of powers of such factors times a function whose series
 # at infinity exists. calc_st_expand(f, x, nterms, mode, order) is [prefactor, kept series terms, power of x in the
-# prefactor], or null: mode "terms" keeps the first nterms terms, "order" those up to x^-order in absolute power
-fn calc_st_atoms(f) = if is_atom(f) then [] else (if head(f) === stg then [f] else union(apply(join, map(calc_st_atoms, apply(list, f)))))
-fn calc_st_info(atom, x, kk) = {
+# prefactor], or null: mode "terms" keeps the first nterms terms, "order" those up to x^-order in absolute power,
+# "all" every term of the series taken (to about x^-(nterms + order + 4))
+fn calc_st_atoms(f) = if is_atom(f) then [] else (if head(f) === stg or head(f) === stgb then [f] else union(apply(join, map(calc_st_atoms, apply(list, f)))))
+# the Barnes G-function as stgb(z) = barnes_g(z): with z - 1 = c x + w, log G(z) = (u^2/2 - 1/12) log u - 3 u^2/4 +
+# u log(2 pi)/2 + 1/12 - log(glaisher) + sum_(j >= 1) B_(2j + 2)/(4 j (j + 1) u^(2j)), u = c x + w -> inf, |ph u| < pi
+# (DLMF 5.17.5; zeta'(-1) = 1/12 - log(glaisher)); log u = log(c x) + log(1 + w/(c x)) expanded, its terms with
+# nonnegative powers of x joining the main part. The power of x in the prefactor: the constant w^2/2 - 1/12 of the
+# coefficient of log(x) (given as dd with dd - 1/2 that power)
+fn calc_st_info_g(atom, x, kk) = {
+  let arg = atom[1]
+  let c = simplify(d(arg, x))
+  let w = simplify(arg - c*x - 1)
+  let u = c*x + w
+  let rest = expand(normal(series((u^2/2 - 1/12)*log(1 + w/(c*x)) + sum(bernoulli_b(2*calc_j + 2)/(4*calc_j*(calc_j + 1)*u^(2*calc_j)), [calc_j, 1, kk]), x, inf, kk)))
+  let ts = select(calc_terms(rest), v => not (v === 0))
+  let up = calc_total(select(ts, v => calc_st_pow(v, x) >= 0))
+  let down = calc_total(select(ts, v => not (calc_st_pow(v, x) >= 0)))
+  [(u^2/2 - 1/12)*log(c*x) - 3*u^2/4 + u*log(2*pi)/2 + 1/12 - log(glaisher) + up, down, w^2/2 + 5/12]
+}
+fn calc_st_info(atom, x, kk) = if head(atom) === stgb then calc_st_info_g(atom, x, kk) else {
   let arg = atom[1]
   let c = simplify(d(arg, x))
   let dd = simplify(arg - c*x)
@@ -3409,7 +3715,7 @@ fn calc_st_info(atom, x, kk) = {
 }
 fn calc_st_pow(t, x) = simplify(x*d(t, x)/t)
 fn calc_st_expand(f, x, nterms, mode, order) = {
-  let g = rewrite(f, [factorial(m_) :> stg(m + 1), pochhammer(a_, m_) :> stg(a + m)/stg(a), binomial(a_, b_) :> stg(a + 1)/(stg(b + 1)*stg(a - b + 1)), gamma(m_) :> stg(m)])
+  let g = rewrite(f, [factorial(m_) :> stg(m + 1), pochhammer(a_, m_) :> stg(a + m)/stg(a), binomial(a_, b_) :> stg(a + 1)/(stg(b + 1)*stg(a - b + 1)), gamma(m_) :> stg(m), barnes_g(m_) :> stgb(m)])
   let atoms = calc_st_atoms(g)
   let big = select(atoms, a => not free_of(a, x))
   let small = select(atoms, a => free_of(a, x))
@@ -3418,11 +3724,12 @@ fn calc_st_expand(f, x, nterms, mode, order) = {
     let idx = range(length(big))
     let infos = map(a => calc_st_info(a, x, kk), big)
     let us = map(j => symbol(join_strings("calc_st_u", to_string(j))), idx)
-    let g1 = rewrite(rewrite(g, map(j => big[j] -> us[j], idx)), map(a => a -> gamma(a[1]), small))
+    let g1 = rewrite(rewrite(g, map(j => big[j] -> us[j], idx)), map(a => a -> (if head(a) === stgb then barnes_g(a[1]) else gamma(a[1])), small))
     let es = map(j => simplify(us[j]*d(g1, us[j])/g1), idx)
     let h0 = simplify(g1/product(map(j => us[j]^es[j], idx)))
     let hf = if head(h0) === mul then apply(list, h0) else [h0]
-    let hbig = select(hf, t => not free_of(t, x) and (head(t) === exp or (head(t) === pow and not free_of(t[2], x))))
+    # (a power x^c with a symbolic c is kept whole too: its series is not one in powers of 1/x)
+    let hbig = select(hf, t => not free_of(t, x) and (head(t) === exp or (head(t) === pow and not free_of(t[2], x)) or (head(t) === pow and t[1] === x and not is_numeric(t[2]))))
     let h = product(select(hf, t => not some(hbig, b => b === t)))
     if not every(es, e => free_of(e, x) and every(us, u => free_of(e, u))) or not every(us, u => free_of(h, u)) then null else {
       let l0 = sum(map(j => es[j]*infos[j][1], idx))
@@ -3432,7 +3739,7 @@ fn calc_st_expand(f, x, nterms, mode, order) = {
       if not free_of(ser, series) then null else {
         let terms = select(if head(ser) === add then apply(list, ser) else [ser], t => not (t === 0))
         let sorted = sort(terms, (a, b) => calc_st_pow(a, x) > calc_st_pow(b, x))
-        let kept = if mode === "terms" then take(sorted, min(nterms, length(sorted))) else select(sorted, t => t === sorted[1] or calc_st_pow(t, x) + p0 >= -order)
+        let kept = if mode === "all" then sorted else if mode === "terms" then take(sorted, min(nterms, length(sorted))) else select(sorted, t => t === sorted[1] or calc_st_pow(t, x) + p0 >= -order)
         [simplify(exp(l0)*product(hbig)), kept, p0]
       }
     }
@@ -3465,6 +3772,24 @@ fn calc_binet(f, x) =
   if free_of(f, fibonacci) and free_of(f, lucas_l) or not calc_binet_factor(f, x) then f
   else rewrite(f, [fibonacci(m_) :> (if free_of(m, x) then fibonacci(m) else golden_ratio^m/sqrt(5)),
                    lucas_l(m_) :> (if free_of(m, x) then lucas_l(m) else golden_ratio^m)])
+# limit(f, x -> inf) of a product of powers of gamma-type factors whose arguments hold another symbol (n^x n!/
+# pochhammer(x, n + 1), the Gauss limit gamma(x)): the leading term of Stirling's series, when it is free of x, is the
+# limit (for the values of the other symbols where no factor is 0 or a pole: x not an integer <= 0 here)
+fn calc_st_limit(f, x) = {
+  let r = calc_st_value(f, x, 1, "terms", 0)
+  if r === null or not free_of(r, x) or not free_of(r, stg) or not free_of(r, stgb) then null else simplify(r)
+}
+fn calc_st_gfactor(u, x) = {
+  let b = if not is_atom(u) and head(u) === pow and free_of(u[2], x) then u[1] else u
+  free_of(u, x) or b === x or (not is_atom(b) and (head(b) === gamma or head(b) === factorial or head(b) === pochhammer or head(b) === binomial) and every(apply(list, b), a => is_polynomial(a, x) and exponent(a, x) <= 1))
+}
+# f a product of powers of x, gamma-type factors with arguments linear in x and factors free of x (no sum of terms
+# whose sizes would depend on the other symbols), one gamma-type argument holding another symbol
+fn calc_st_sym_args(f, x) = every(calc_factors(f), u => calc_st_gfactor(u, x)) and {
+  let g =rewrite(f, [factorial(m_) :> stg(m + 1), pochhammer(a_, m_) :> stg(a + m)/stg(a), binomial(a_, b_) :> stg(a + 1)/(stg(b + 1)*stg(a - b + 1)), gamma(m_) :> stg(m)])
+  some(calc_st_atoms(g), a => not free_of(a, x) and length(select(calc_syms(a), s => not (s === x))) > 0)
+}
+rule limit(f_, s_) := calc_st_limit(f, s[1]) when is_match(s, _ -> _) and is_symbol(s[1]) and s[2] === inf and not free_of(f, s[1]) and (not free_of(f, pochhammer) or not free_of(f, gamma) or not free_of(f, factorial) or not free_of(f, binomial)) and calc_st_sym_args(f, s[1]) and not (calc_st_limit(f, s[1]) === null)
 fn discrete_asymptotic(f, spec; series_term_goal = 1) when is_match(spec, _ -> _) and spec[2] === inf = {
   let f1 = calc_binet(calc_st_roots(f), spec[1])
   let r = calc_st_value(f1, spec[1], series_term_goal, "terms", 0)
@@ -3535,8 +3860,40 @@ fn calc_dr_value(f, k) = {
   if is_list(t) then expand(t[1]) else {
     let e = rewrite(rewrite(f(calc_dry, calc_drk), calc_drk -> -calc_drk), calc_dry(u_) :> calc_drw(-u))
     let r = recurrence_table(e, calc_drw, [calc_drk, -k, -k])
-    if is_list(r) then expand(r[1]) else null
+    if is_list(r) then expand(r[1]) else calc_dr_value1(f(calc_dry, calc_drk), k)
   }
+}
+# a first-order recurrence a(n) y(n) + b(n) y(n + 1) == 0 with initial values at scattered indices (where the
+# recurrence stops: a zero of b going up, of a going down): the value given at k, else forward from the nearest
+# initial index below k while b does not vanish, else backward from the nearest one above while a does not vanish;
+# null when both are blocked (a pole of the sequence)
+fn calc_dr_value1(eqs, k) = {
+  let r = if is_list(eqs) and length(eqs) >= 2 and head(eqs[1]) === equal then expand(eqs[1][1] - eqs[1][2]) else null
+  let a = if r === null then null else coefficient(r, calc_dry(calc_drk))
+  let b = if r === null then null else coefficient(r, calc_dry(1 + calc_drk))
+  let ivs = if r === null then [] else map(q => [q[1][1], q[2]], select(rest(eqs), q => head(q) === equal and not is_atom(q[1]) and head(q[1]) === calc_dry and is_integer(q[1][1])))
+  let ok = not (r === null) and length(ivs) == length(eqs) - 1 and expand(r - a*calc_dry(calc_drk) - b*calc_dry(1 + calc_drk)) === 0 and is_polynomial(a, calc_drk) and is_polynomial(b, calc_drk) and free_of(a, calc_dry) and free_of(b, calc_dry)
+  # the initial values must agree with each other where the recurrence carries one to another (else no sequence)
+  let agree = (p, q) => {
+    let w = if p[1] < q[1] then calc_dr_walk(a, b, p[1], q[1], ivs) else calc_dr_walk(b, a, p[1], q[1], ivs)
+    w === null or simplify(w - q[2]) === 0
+  }
+  if not ok or not every(ivs, p => every(ivs, q => p[1] == q[1] or agree(p, q))) then null else {
+    let at = select(ivs, q => q[1] == k)
+    let lo = select(ivs, q => q[1] < k)
+    let hi = select(ivs, q => q[1] > k)
+    let up = if length(lo) == 0 then null else calc_dr_walk(a, b, max(map(q => q[1], lo)), k, ivs)
+    if length(at) > 0 then at[1][2] else if not (up === null) then up
+    else if length(hi) == 0 then null else calc_dr_walk(b, a, min(map(q => q[1], hi)), k, ivs)
+  }
+}
+# from the initial index i to k by y(j + s) = -p(j') y(j)/q(j') (going up: p = a, q = b at j; going down: p = b, q = a
+# at j - 1); null at a zero of q
+fn calc_dr_walk(p, q, i, k, ivs) = {
+  let y0 = select(ivs, v => v[1] == i)[1][2]
+  let js = if k > i then range(i, k - 1) else range(i - 1, k, -1)
+  let qs = map(j => rewrite(q, calc_drk -> j), js)
+  if some(qs, z => z === 0) then null else expand(fold((y, j) => -rewrite(p, calc_drk -> j)*y/rewrite(q, calc_drk -> j), y0, js))
 }
 rule difference_root(f_)(k_) := calc_dr_value(f, k) when is_integer(k) and not (calc_dr_value(f, k) === null)
 # at an inexact real number with an integer value: the term there as a number of the same precision
@@ -3631,7 +3988,9 @@ rule difference_root(f_) := difference_root(calc_rt_form(f, 1)) when head(f) ===
 rule differential_root(f_) := differential_root(calc_rt_form(f, 2)) when head(f) === `fn` and calc_rt_new(f, 2)
 fn calc_rt_new(f, kind) = {
   let g = calc_rt_form(f, kind)
-  not (g === null) and not (g === f)
+  # only a form that is its own form: the sign of the leading term can alternate between passes (the first term of a
+  # sum is not always the one written first), and the rewriting would then never end
+  not (g === null) and not (g === f) and calc_rt_form(g, kind) === g
 }
 
 # --- calculus of differential_root ---
@@ -4686,6 +5045,71 @@ rule integrate_change_variables(i_, us_, eqs_) := {
   apply(head(i), join([g], us))
 } when head(i) === inactive(integrate) and is_list(us) and is_list(eqs) and length(us) == length(eqs) and length(i) == length(us) + 1 and every(rest(apply(list, i)), is_symbol)
 
+# integrate_change_variables(inactive(integrate)(f, x, y), [u, v], "Cartesian" -> name): the named coordinates of
+# the plane, x and y as functions of [u, v], the absolute Jacobian determinant and the range of the coordinates:
+# "Polar" x = r cos(t), y = r sin(t), r >= 0, -pi < t <= pi, Jacobian r; "PlanarParabolic" x = (u^2 - v^2)/2, y =
+# u v, v >= 0, Jacobian u^2 + v^2 (Moon and Spencer, Field Theory Handbook, 1961, ch. I). An indefinite integral
+# carries the range as assumptions:. A definite iterated integral [x, a, b], [y, c(x), d(x)] in polar coordinates
+# becomes [r, r0, r1], [t, t0, t1] when the region is that polar rectangle: r0, r1, t0, t1 are the least and
+# greatest radius and angle at the four corners, and the region is proved equal to the rectangle R (t1 - t0 <= pi)
+# by its boundary lying in R (each of the four sides, by maximize of r^2 - r1^2, r0^2 - r^2 and the two half-plane
+# conditions of the angles along it: a region bounded by a curve inside the simply connected R lies in R) and its
+# area equal to R's, (r1^2 - r0^2) (t1 - t0)/2; otherwise null.
+fn cb_coords(name, us) =
+  if name === "Polar" then [[us[1]*cos(us[2]), us[1]*sin(us[2])], us[1], us[1] >= 0 and -pi < us[2] and us[2] <= pi]
+  else if name === "PlanarParabolic" then [[(us[1]^2 - us[2]^2)/2, us[1]*us[2]], us[1]^2 + us[2]^2, element(us[1], reals) and 0 <= us[2] and (us[1] != 0 or us[2] != 0)]
+  else null
+fn cb_named(i, us, name) = {
+  let parts = apply(list, i)
+  let f = parts[1]
+  let specs = rest(parts)
+  let cs = cb_coords(name, us)
+  let xs = map(sp => if is_list(sp) then sp[1] else sp, specs)
+  if cs === null or length(specs) != 2 or not every(xs, is_symbol) then null else {
+    let g = simplify(rewrite(f, [xs[1] -> cs[1][1], xs[2] -> cs[1][2]])*cs[2], assumptions: cs[3])
+    if every(specs, is_symbol) then apply(head(i), [g, us[1], us[2], options(assumptions -> (element(xs[1], reals) and element(xs[2], reals) and cs[3]))])
+    else if name === "Polar" and every(specs, sp => is_list(sp) and length(sp) == 3) then {
+      let bx = cb_polar_box(specs[1], specs[2])
+      if bx === null then null else apply(head(i), [g, [us[1], bx[1], bx[2]], [us[2], bx[3], bx[4]]])
+    } else null
+  }
+}
+# g <= 0 on [lo, hi] in x, by maximize
+fn cb_le0(g, x, lo, hi) = {
+  let m = if free_of(g, x) then [g] else if simplify(hi - lo) === 0 then [simplify(rewrite(g, x -> lo))] else maximize([g, lo <= x and x <= hi], x)
+  is_list(m) and is_numeric(m[1]) and simplify(m[1] <= 0) === true
+}
+fn cb_polar_box(sx, sy) = {
+  let x = sx[1]
+  let y = sy[1]
+  let lo = sx[2]
+  let hi = sx[3]
+  let cy = sy[2]
+  let dy = sy[3]
+  let at = (e, p) => simplify(rewrite(e, x -> p))
+  let corners = [[lo, at(cy, lo)], [lo, at(dy, lo)], [hi, at(cy, hi)], [hi, at(dy, hi)]]
+  let ok0 = free_of(lo, y) and free_of(hi, y) and free_of([lo, hi], x) and free_of([cy, dy], y) and every(flatten(corners), p => is_numeric(p) and is_real(n(p)))
+  if not ok0 then null else {
+    let rs = map(p => simplify(sqrt(p[1]^2 + p[2]^2)), corners)
+    let ths = map(p => simplify(arg(p[1] + im*p[2])), select(corners, p => not (simplify(p[1]^2 + p[2]^2) === 0)))
+    let r0 = min(rs)
+    let r1 = max(rs)
+    let t0 = if length(ths) == 0 then 0 else min(ths)
+    let t1 = if length(ths) == 0 then 0 else max(ths)
+    let ok1 = simplify(r1 > r0) === true and simplify(t1 > t0) === true and simplify(t1 - t0 <= pi) === true
+    let area = if ok1 then integrate(1, sx, sy) else null
+    let ok2 = ok1 and is_numeric(area) and simplify(area - (r1^2 - r0^2)*(t1 - t0)/2) === 0
+    if not ok2 then null else {
+      # the conditions g(x, y) <= 0 of R, on the sides x = lo and x = hi (y between the curves there) and on the
+      # curves y = c(x) and y = d(x)
+      let gs = [x^2 + y^2 - r1^2, r0^2 - x^2 - y^2, sin(t0)*x - cos(t0)*y, cos(t1)*y - sin(t1)*x]
+      let sides = every(gs, g => cb_le0(at(g, lo), y, at(cy, lo), at(dy, lo)) and cb_le0(at(g, hi), y, at(cy, hi), at(dy, hi)) and cb_le0(simplify(rewrite(g, y -> cy)), x, lo, hi) and cb_le0(simplify(rewrite(g, y -> dy)), x, lo, hi))
+      if sides then [r0, r1, t0, t1] else null
+    }
+  }
+}
+rule integrate_change_variables(i_, us_, sys_) := cb_named(i, us, sys[2]) when (head(i) === inactive(integrate) or head(i) === inactive(n_integrate)) and is_list(us) and length(us) == 2 and every(us, is_symbol) and cb_is_rule(sys) and sys[1] === "Cartesian" and not (cb_named(i, us, sys[2]) === null)
+
 # --- Radon transform ---
 
 # radon_transform(f, [x, y], [p, phi]): the integral of f over the line x cos(phi) + y sin(phi) = p, parametrized by
@@ -4946,8 +5370,83 @@ fn cb_laplace(f, t, a, b, x, k) = {
   }
 }
 
+# --- ranges cut by a condition on the variable (boole(t > c), piecewise([[v, t >= c]], 0)) ---
+# cb_cond_cut(cond, t): [side, c, strict] for t > c, t >= c, c < t, c <= t (side 1: the range above c) and the
+# reverse (side -1), c free of t; null for another condition
+fn cb_cond_cut(cond, t) = {
+  let hs = [greater, greater_equal, less, less_equal]
+  if is_atom(cond) or length(cond) != 2 or not some(hs, h => head(cond) === h) then null else {
+    let up = head(cond) === greater or head(cond) === greater_equal
+    let strict = head(cond) === greater or head(cond) === less
+    if cond[1] === t and free_of(cond[2], t) then [if up then 1 else -1, cond[2], strict]
+    else if cond[2] === t and free_of(cond[1], t) then [if up then -1 else 1, cond[1], strict]
+    else null
+  }
+}
+# cb_cut_factor(u, t): [side, c, strict, value] for a factor boole(cond) (value 1) or piecewise([[v, cond]], 0)
+fn cb_cut_factor(u, t) = {
+  let cc = if is_atom(u) then null
+    else if head(u) === boole and length(u) == 1 then cb_cond_cut(u[1], t)
+    else if head(u) === piecewise and length(u) == 2 and u[2] === 0 and is_list(u[1]) and length(u[1]) == 1 and length(u[1][1]) == 2 then cb_cond_cut(u[1][1][2], t)
+    else null
+  if cc === null then null else join(cc, [if head(u) === boole then 1 else u[1][1][1]])
+}
+# cb_cut(f, t): [rest, cuts] with the cut factors of f taken out (cuts empty when there is none)
+fn cb_cut(f, t) = {
+  let fs = calc_factors(f)
+  let cs = map(u => cb_cut_factor(u, t), fs)
+  let idx = select(range(length(fs)), i => not (cs[i] === null))
+  [product(map(i => if cs[i] === null then fs[i] else cs[i][4], range(length(fs)))), map(i => cs[i], idx)]
+}
+# cb_cut_sum(f, [k, lo, hi]): the summand without its cuts and the range of the integers k they leave, for numeric
+# bounds; null when there is no cut or a bound is not a real number
+fn cb_cut_sum(f, kspec) = {
+  let k = kspec[1]
+  let rc = cb_cut(f, k)
+  if length(rc[2]) == 0 or not every(rc[2], c => is_numeric(c[2]) and is_real(c[2])) then null else {
+    let los = map(c => if c[3] then floor(c[2]) + 1 else ceiling(c[2]), select(rc[2], c => c[1] == 1))
+    let his = map(c => if c[3] then ceiling(c[2]) - 1 else floor(c[2]), select(rc[2], c => c[1] == -1))
+    let lo = if length(los) == 0 then kspec[2] else if kspec[2] === -inf then apply(max, los) else apply(max, join([kspec[2]], los))
+    let hi = if length(his) == 0 then kspec[3] else if kspec[3] === inf then apply(min, his) else apply(min, join([kspec[3]], his))
+    [rc[1], [k, lo, hi]]
+  }
+}
+# cb_cut_int(f, [t, lo, hi], x, x0): one cut t > c(x) (or t < c(x)) with lo < c(x0) < hi: the integrand without it
+# and the range from c(x) (to c(x)); null otherwise
+fn cb_cut_int(f, ispec, x, x0) = {
+  let t = ispec[1]
+  let rc = cb_cut(f, t)
+  if length(rc[2]) != 1 then null else {
+    let c = rc[2][1]
+    let c0 = n(rewrite(c[2], x -> x0))
+    let inside = is_numeric(c0) and is_real(c0) and (ispec[2] === -inf or n(ispec[2]) < c0) and (ispec[3] === inf or c0 < n(ispec[3]))
+    if not inside then null else [rc[1], if c[1] == 1 then [t, c[2], ispec[3]] else [t, ispec[2], c[2]], rewrite(c[2], x -> x0)]
+  }
+}
+# cb_cut_series(h, ispec, c0, x, x0, k): the integral of h over ispec, one of whose bounds c(x) moves (c(x0) = c0),
+# to order k in x at x0: the closed form expanded, else the integral with the bound at c0 term by term plus the piece
+# between c0 and c(x), with t = c0 + (c(x) - c0) u an integral over u in [0, 1] of an expansion in x
+fn cb_cut_series(h, ispec, c0, x, x0, k) = {
+  let j = integrate(h, ispec)
+  if free_of(j, integrate) and not is_failure(j) then cb_series(j, x, x0, k) else {
+    let t = ispec[1]
+    let moving_lo = not free_of(ispec[2], x)
+    let c = if moving_lo then ispec[2] else ispec[3]
+    let fixed = expand(integrate(normal(series(h, x, x0, k)), if moving_lo then [t, c0, ispec[3]] else [t, ispec[2], c0]))
+    let w = rewrite(h, t -> c0 + (c - c0)*cb_cut_u)*(c - c0)
+    let piece = expand(integrate(normal(series(w, x, x0, k)), [cb_cut_u, 0, 1]))
+    expand(fixed + (if moving_lo then -piece else piece))
+  }
+}
+
 # asymptotic_integrate(f, [t, a, b], [x, x0, k]): the expansion of the integral to order k in x at x0;
-# asymptotic_integrate(f, x, [x, x0, k]) of the antiderivative; x -> x0 for the leading term
+# asymptotic_integrate(f, x, [x, x0, k]) of the antiderivative; x -> x0 for the leading term. A factor boole(t > c(x))
+# (or a piecewise with one such piece) with c(x0) inside the range moves a bound: the range is cut there first
+rule asymptotic_integrate(f_, ispec_, sp_) := {
+  let cut = cb_cut_int(f, ispec, sp[1], sp[2])
+  let r = cb_cut_series(cut[1], cut[2], cut[3], sp[1], sp[2], if cb_is_rule(sp) then 4 else sp[3])
+  if cb_is_rule(sp) then cb_lead(r, sp[1], sp[2]) else r
+} when cb_asym_spec(sp) and is_list(ispec) and length(ispec) == 3 and is_symbol(sp[1]) and not (sp[2] === inf) and not (ispec[1] === sp[1]) and not (cb_cut_int(f, ispec, sp[1], sp[2]) === null)
 rule asymptotic_integrate(f_, ispec_, sp_) := {
   let lap = if sp[2] === inf and is_list(ispec) and length(ispec) == 3 and not (ispec[1] === sp[1]) then cb_laplace(f, ispec[1], ispec[2], ispec[3], sp[1], if cb_is_rule(sp) then 1 else sp[3]) else null
   if not (lap === null) then lap
@@ -4961,7 +5460,11 @@ rule asymptotic_integrate(f_, ispec_, sp_) := {
 
 # asymptotic_sum(f, [k, a, b], [x, x0, m]): the expansion of the sum to order m in x at x0: the summand expanded in a
 # parameter x at a finite point and summed term by term, else the series of the closed-form sum; x -> x0 for the
-# leading term
+# leading term. Factors boole(k > c) and piecewise([[v, k >= c]], 0) with a numeric c cut the range of k first.
+rule asymptotic_sum(f_, kspec_, sp_) := {
+  let cut = cb_cut_sum(f, kspec)
+  asymptotic_sum(cut[1], cut[2], sp)
+} when cb_asym_spec(sp) and is_list(kspec) and length(kspec) == 3 and is_symbol(kspec[1]) and not (cb_cut_sum(f, kspec) === null)
 rule asymptotic_sum(f_, kspec_, sp_) := {
   let x = sp[1]
   let x0 = sp[2]
@@ -4981,14 +5484,19 @@ rule asymptotic_sum(f_, kspec_, sp_) := {
     let s = sum(f, kspec)
     let em = if not free_of(s, sum) and is_list(sp) and length(sp) == 3 and x0 === inf and is_integer(sp[3]) then
       (if kspec === x then cb_em_indef(f, k, sp[3]) else cb_em_sum(f, kspec, sp)) else null
+    # exponentially small or factorial terms: the tail from the ratio of consecutive terms
+    let rt = if em === null and not free_of(s, sum) then cb_ratio_asym(f, kspec, sp) else null
     if not (em === null) then em
+    else if not (rt === null) then rt
     else if not free_of(s, sum) then failure(unevaluated, asymptotic_sum, "the sum has no closed form")
     else {
-      # a closed form whose expansion is not known (harmonic_number(n, 1, exp(-7)) at infinity) gives no answer
+      # a closed form whose expansion is not known (harmonic_number(n, 1, exp(-7)) at infinity): the tail from the
+      # ratio, else no answer
       let r = if cb_is_rule(sp) then cb_lead2(s, x, x0) else cb_series(s, x, x0, sp[3])
       let known = free_of(r, series) and not is_failure(r)
       let tt = if known or not (kspec === k and is_symbol(k) and not (x === k) and x0 === inf) or cb_is_rule(sp) then null else cb_param_indef(f, k, x, sp[3])
-      if known then r else if not (tt === null) then tt else failure(unevaluated, asymptotic_sum, "the expansion of the closed form is not known")
+      let rt2 = if known or not (tt === null) then null else cb_ratio_asym(f, kspec, sp)
+      if known then r else if not (tt === null) then tt else if not (rt2 === null) then rt2 else failure(unevaluated, asymptotic_sum, "the expansion of the closed form is not known")
     }
   }
 } when cb_asym_spec(sp)
@@ -5076,6 +5584,85 @@ fn cb_param_indef(f, k, x, m) = {
 }
 # cb_vanishes(s): a truncated series (after normal) has no terms: 0, or the order term alone
 fn cb_vanishes(s) = s === 0 or head(s) === O or expand(function_expand(s)) === 0 or simplify(s) === 0
+
+# --- tails of sums from the ratio of consecutive terms ---
+# For a hypergeometric term t (rho(k) = t(k + 1)/t(k) a rational function of k) with rho -> r, r not 1 or -1, the
+# tail T(k) = sum_(j >= k) t(j) is t(k) S(k) with S(k) = sum_(j >= 0) prod_(l < j) rho(k + l), the solution of
+# S(k) = 1 + rho(k) S(k + 1); S is a series in 1/k, found by S <- (1 + rho(k) S(k + 1) - r S(k))/(1 - r), which
+# fixes one more power each step (de Bruijn, Asymptotic Methods in Analysis, 3.3; Wong, Asymptotic Approximations
+# of Integrals, ch. 1). A t with gamma-type factors (r = 0: 1/k!, a^k/k!) is written by Stirling's series
+# (calc_st_expand) and multiplied by S. A geometric term r^k g(k) with g rational keeps g exact by Euler's
+# transformation, sum_(j >= 0) r^j g(k + j) = sum_m r^m/(1 - r)^(m + 1) Delta^m g(k) (Knopp, Theory and Application
+# of Infinite Series, 144), whose cut after M terms leaves r^(k + M)/(1 - r)^M Delta^M g(k). For |r| < 1 T is the
+# tail, for |r| > 1 a formal T with T(k) - T(k + 1) = t(k) all the same. m terms are given (m from 1 to 12); every
+# T is checked numerically: |T(K) - T(K + 1) - t(K)|/|t(K)| must fall by 2^(m - 1/2) or more from K = 60 to 120.
+fn cb_ratio_of(t, k) = {
+  let q = together(simplify(function_expand(rewrite(t, k -> k + 1)/t)))
+  if calc_real_rational(q, k) then q else null
+}
+fn cb_ratio_s(rho, r, k, m) = nest(s => cb_trunc((1 + rho*rewrite(s, k -> k + 1) - r*s)/(1 - r), k, inf, m - 1), 1/(1 - r), m)
+fn cb_ratio_res(tt, t, k, kk) = {
+  let tv = n(rewrite(t, k -> kk), 60)
+  let a = n(rewrite(tt, k -> kk), 60)
+  let b = n(rewrite(tt, k -> kk + 1), 60)
+  let v = if is_numeric(tv) and is_numeric(a) and is_numeric(b) and not (tv == 0) then abs((a - b - tv)/tv) else null
+  if is_numeric(v) and is_real(v) then v else null
+}
+fn cb_ratio_ok(tt, t, k, m) = {
+  let a = cb_ratio_res(tt, t, k, 60)
+  let b = cb_ratio_res(tt, t, k, 120)
+  not (a === null) and not (b === null) and (b < 10^-28 or b <= a*2^(1/2 - m))
+}
+# cb_ratio_tail(t, k, m): [T, r] or null
+fn cb_ratio_tail(t, k, m) = {
+  let rho = if not is_integer(m) or m < 1 or m > 12 then null else cb_ratio_of(t, k)
+  let r = if rho === null then null else limit(rho, k -> inf)
+  if r === null or not is_numeric(r) or not is_real(r) or r == 1 or r == -1 then null else {
+    let g = if r == 0 then null else simplify(t/r^k)
+    let tt = if not (g === null) and calc_real_rational(together(g), k) then {
+      let w = simplify(t/g)
+      calc_total(map(j => simplify(r^j/(1 - r)^(j + 1)*w)*factor(together(calc_total(map(i => (-1)^(j - i)*binomial(j, i)*rewrite(g, k -> k + i), range(0, j))))), range(0, m - 1)))
+    } else {
+      let s = cb_ratio_s(rho, r, k, m)
+      let st = calc_st_expand(t, k, m, "terms", 0)
+      if st === null then t*s else {
+        let ps = select(calc_terms(cb_trunc(total(st[2])*s, k, inf, m + 2)), u => not (u === 0))
+        st[1]*total(take(sort(ps, (a, b) => calc_st_pow(a, k) > calc_st_pow(b, k)), min(m, length(ps))))
+      }
+    }
+    if free_of(tt, series) and free_of(tt, O) and cb_ratio_ok(tt, t, k, m) then [tt, r] else null
+  }
+}
+# cb_ratio_const(t, k, a): sum_(k >= a) t(k), in closed form or else numerically; null when not a finite number
+fn cb_ratio_const(t, k, a) = {
+  let c0 = sum(t, [k, a, inf])
+  let c = if free_of(c0, sum) and not is_failure(c0) then c0 else n_sum(t, [k, a, inf])
+  if is_numeric(n(c)) and is_real(n(c)) then c else null
+}
+# cb_ratio_indef(t, k, m): the indefinite sum F (F(k + 1) - F(k) = t(k)) as k -> inf: for |r| < 1 the partial sum
+# F(k) = sum_(j = 1)^(k - 1) t(j) = C - T(k) (C the sum from 1 on: F(1) = 0), for |r| > 1 -T(k)
+fn cb_ratio_indef(t, k, m) = {
+  let tr = cb_ratio_tail(t, k, m)
+  if tr === null then null else if abs(tr[2]) > 1 then -tr[1] else {
+    let c = cb_ratio_const(t, k, 1)
+    if c === null then null else c - tr[1]
+  }
+}
+# cb_ratio_sum(t, [k, a, n + c], n, m): sum_(k = a)^(n + c) t(k) = C_a - T(n + c + 1) as n -> inf, |r| < 1
+fn cb_ratio_sum(t, kspec, n, m) = {
+  let k = kspec[1]
+  let c = if is_list(kspec) and length(kspec) == 3 and is_symbol(k) and free_of(kspec[2], n) and is_integer(kspec[2]) then simplify(kspec[3] - n) else null
+  let tr = if c === null or not is_integer(c) then null else cb_ratio_tail(t, k, m)
+  let ca = if tr === null or not (abs(tr[2]) < 1) then null else cb_ratio_const(t, k, kspec[2])
+  if ca === null then null else ca - rewrite(tr[1], k -> n + c + 1)
+}
+# cb_ratio_asym(f, kspec, sp): the tail expansion for asymptotic_sum(f, kspec, sp) with sp[2] = inf; null otherwise
+fn cb_ratio_asym(f, kspec, sp) = {
+  let m = if cb_is_rule(sp) then 1 else sp[3]
+  if not (sp[2] === inf) or not is_integer(m) then null
+  else if kspec === sp[1] then cb_ratio_indef(f, kspec, m)
+  else cb_ratio_sum(f, kspec, sp[1], m)
+}
 
 # asymptotic_product(f, [k, a, b], [x, x0, m]): the expansion of the closed-form product to order m in x at x0;
 # x -> x0 for the leading term
@@ -5784,9 +6371,48 @@ fn cb_drr(t, k, homog) = {
       let bad = is_polynomial(den, k) and exponent(den, k) > 0 and not (reduce(den == 0 and k >= 0, k, integers) === false)
       # a first-order recurrence whose leading coefficient vanishes at an index n >= 0 does not give the terms from
       # y(0); a polynomial is then taken as the C-finite sequence it also is
-      if bad or not is_numeric(t0) and not free_of(t0, k) or t0 === complex_infinity or t0 === indeterminate then (if is_polynomial(t, k) then cb_drr_cfin(t, k, homog) else null)
+      let rat = is_polynomial(numerator(together(t)), k) and is_polynomial(denominator(together(t)), k)
+      if bad and rat and not is_polynomial(t, k) then cb_drr_rat_points(t, k, expand(-sg*num), expand(sg*den))
+      else if bad or not is_numeric(t0) and not free_of(t0, k) or t0 === complex_infinity or t0 === indeterminate then (if is_polynomial(t, k) then cb_drr_cfin(t, k, homog) else null)
       else cb_drr_make(0, [expand(-sg*num), expand(sg*den)], k, [[0, t0]])
     } else cb_drr_cfin(t, k, homog)
+  }
+}
+# a rational function t whose first-order recurrence B(n) y(n + 1) = A(n) y(n) (c0 = -A, c1 = B) stops at integers:
+# the values are given where the recurrence cannot reach them. The integers where t is defined fall into runs joined
+# by steps n -> n + 1 with A(n) B(n) != 0 (one value gives the whole run); between neighbouring runs a step with
+# B(n) != 0 carries the value up and one with A(n) != 0 carries it down. A run that no neighbour reaches gets its
+# value (at its upper end for the run reaching -inf, at its lower end otherwise). Outside the integer roots of A and
+# B and the poles of t every step works both ways. The values are then checked against t at every index of the
+# window and three beyond it on each side, through the evaluation of the difference_root itself.
+fn cb_drr_int_roots(p, k) = if free_of(p, k) then [] else select(map(s => rewrite(k, s), solve(p == 0, k)), r => is_integer(r))
+fn cb_drr_def(t, k, j) = {
+  let v = check(cb_subst_free(t, k, j), null)
+  not (v === null) and is_numeric(v) and not (v === complex_infinity) and not (v === indeterminate)
+}
+fn cb_drr_rat_points(t, k, c0, c1) = {
+  let poles = cb_drr_int_roots(denominator(together(t)), k)
+  let sp = join(join(cb_drr_int_roots(c0, k), cb_drr_int_roots(c1, k)), poles)
+  if length(sp) == 0 then null else {
+    let lo = min(sp) - 1
+    let hi = max(sp) + 1
+    let js = select(range(lo, hi), j => cb_drr_def(t, k, j))
+    let av = j => rewrite(c0, k -> j)
+    let bv = j => rewrite(c1, k -> j)
+    # runs: a new run starts at j unless j - 1 is defined and the step from j - 1 works both ways
+    let starts = select(js, j => not (member(js, j - 1) and not (av(j - 1) === 0) and not (bv(j - 1) === 0)))
+    let ends = join(starts, [hi + 1])
+    let runs = map(i => select(js, j => j >= ends[i] and j < ends[i + 1]), range(length(starts)))
+    let nr = length(runs)
+    # reached from the left neighbour (step up from its last index) or from the right one (step down to the own last)
+    let from_left = i => if i == 1 then false else last(runs[i - 1]) + 1 == runs[i][1] and not (bv(last(runs[i - 1])) === 0)
+    let from_right = i => if i == nr then false else last(runs[i]) + 1 == runs[i + 1][1] and not (av(last(runs[i])) === 0)
+    let need = select(range(nr), i => not from_left(i) and not from_right(i))
+    let pts = map(i => if i == 1 then last(runs[1]) else runs[i][1], need)
+    let dr = if length(pts) == 0 then null else cb_drr_make(0, [c0, c1], k, map(j => [j, cb_subst_free(t, k, j)], pts))
+    let f = if dr === null then null else dr[1]
+    let good = not (dr === null) and every(range(lo - 3, hi + 3), j => if cb_drr_def(t, k, j) then calc_dr_value1(f(calc_dry, calc_drk), j) === cb_subst_free(t, k, j) else calc_dr_value1(f(calc_dry, calc_drk), j) === null)
+    if good then dr else null
   }
 }
 fn cb_drr_cfin(t, k, homog) = {
@@ -6202,6 +6828,27 @@ fn calc_gprod_inf(f, i, lo) = {
   let fine = ok and length(gs) > 0 and simplify(product(map(p => p[1], cs))) === 1 and mom(0) === 0 and mom(1) === 0 and mom(2) === 0 and not some(gs, p => is_integer(simplify(lo + p[1])) and simplify(lo + p[1]) <= 0)
   if fine then product(map(p => barnes_g(lo + p[1])^(-p[2]), gs)) else null
 }
+# a finite product to a symbolic bound of gamma(i + c)^e and factorial(i + c)^e (e an integer) times factors whose
+# product is known: prod_(i = lo)^hi gamma(i + c) = G(hi + c + 1)/G(lo + c) (G(z + 1) = gamma(z) G(z), DLMF 5.17.1),
+# lo + c not an integer <= 0
+fn calc_gprod_fin(f, i, lo, hi) = {
+  let lin = u => is_polynomial(u, i) and exponent(u, i) == 1 and coefficient(u, i, 1) === 1
+  let gpart = g => {
+    let b = if head(g) === pow and is_integer(g[2]) then g[1] else g
+    let e = if head(g) === pow and is_integer(g[2]) then g[2] else 1
+    if not is_atom(b) and head(b) === gamma and length(b) == 1 and lin(b[1]) then [expand(b[1] - i), e]
+    else if not is_atom(b) and head(b) === factorial and length(b) == 1 and lin(b[1]) then [expand(b[1] - i + 1), e]
+    else null
+  }
+  let fs = calc_factors(f)
+  let ps = map(gpart, fs)
+  let gs = select(ps, p => not (p === null))
+  let others = product(map(j => fs[j], select(range(length(fs)), j => ps[j] === null)))
+  let rp = if length(gs) == 0 or some(gs, p => not free_of(p[1], i) or is_integer(simplify(lo + p[1])) and simplify(lo + p[1]) <= 0) then null
+    else if free_of(others, i) then others^(hi - lo + 1) else product(others, [i, lo, hi])
+  if rp === null or not free_of(rp, product) then null else rp*product(map(p => (barnes_g(hi + p[1] + 1)/barnes_g(lo + p[1]))^p[2], gs))
+}
+rule product(f_, sp_) := calc_gprod_fin(f, sp[1], sp[2], sp[3]) when is_list(sp) and length(sp) == 3 and is_symbol(sp[1]) and is_integer(sp[2]) and not is_numeric(sp[3]) and not (sp[3] === inf) and (not free_of(f, gamma) or not free_of(f, factorial)) and not (calc_gprod_fin(f, sp[1], sp[2], sp[3]) === null)
 rule product(f_, sp_) := calc_gprod_inf(f, sp[1], if length(sp) == 2 then 1 else sp[2]) when is_list(sp) and (length(sp) == 2 or length(sp) == 3) and is_symbol(sp[1]) and last(sp) === inf and not free_of(f, gamma) and not (calc_gprod_inf(f, sp[1], if length(sp) == 2 then 1 else sp[2]) === null)
 
 # the Weierstrass product: prod_(n >= 1) (1 + z/n) exp(-z/n) = exp(-euler_gamma z)/gamma(1 + z) (Whittaker and Watson, 12.1)

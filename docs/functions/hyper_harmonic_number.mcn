@@ -13,7 +13,10 @@
 # Details
 
 #% item
-# For integers it is `binomial(m + r - 1, r - 1) (harmonic_number(m + r - 1) - harmonic_number(r - 1))`; at inexact arguments `gamma(m + r)/(gamma(m + 1) gamma(r)) (digamma(m + r) - digamma(r))`.
+# For integers it is `binomial(m + r - 1, r - 1) (harmonic_number(m + r - 1) - harmonic_number(r - 1))`; at inexact arguments `gamma(m + r)/(gamma(m + 1) gamma(r)) (digamma(m + r) - digamma(r))`, for machine numbers above 150 evaluated at 30 digits and rounded back (the gammas alone overflow).
+
+#% item
+# `series(hyper_harmonic_number(r, m), m, inf, k)` for a positive non-integer r: Stirling's series of the gamma quotient times the expansion of the digamma function, terms m^(r - 1 - j) log(m)^i up to the power m^-k (valid for |arg m| < pi).
 
 #% section
 # Examples
@@ -40,6 +43,11 @@ hyper_harmonic_number(1, 4.0 + im)
 hyper_harmonic_number(3, 4, 2)
 #% output
 #= 571/48
+
+#% cell
+series(hyper_harmonic_number(1/3, n), n, inf, 2)
+#% output
+#= -1/(6*n^(5/3)*gamma(1/3)) + log(n)/(n^(2/3)*gamma(1/3)) - digamma(1/3)/(n^(2/3)*gamma(1/3)) - log(n)/(9*n^(5/3)*gamma(1/3)) + digamma(1/3)/(9*n^(5/3)*gamma(1/3))
 
 #% section
 # See also

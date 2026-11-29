@@ -1947,10 +1947,20 @@ fn taylor_table_with<'h>(
         while let Some(t) = stack.pop() {
             let View::App { head, args: fargs } = h.view(t) else { continue };
             if let (true, &[b, k]) = (head == h.sym_term(h.sym("pow")), fargs) {
-                if let View::Int(k) = h.view(k) {
-                    if k < 0 && mentions(h, b, *x) {
+                match h.view(k) {
+                    View::Int(k) if k < 0 && mentions(h, b, *x) => {
                         extra = (extra + k.saturating_neg()).min(64);
                     }
+                    // a negative fractional power lowers the orders by its ceiling (erfi(sqrt(a))/sqrt(a) to a^3
+                    // needs erfi to (a^(1/2))^7)
+                    View::Rational { num, den } if mentions(h, b, *x) => {
+                        if let (View::Int(p), View::Int(q)) = (h.view(num), h.view(den)) {
+                            if p < 0 && q > 0 {
+                                extra = (extra + (-p + q - 1) / q).min(64);
+                            }
+                        }
+                    }
+                    _ => {}
                 }
             }
             stack.extend(fargs.iter().copied());

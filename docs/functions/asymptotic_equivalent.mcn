@@ -12,6 +12,9 @@
 #% item
 # Decided by `limit(f/g, x -> a)`; options `direction:` and `assumptions:` as for `asymptotic_less_equal`.
 
+#% item
+# Several variables growing together, `[x, y] -> [inf, inf]`: with f/g = N/D for polynomials N and D, D of positive coefficients, f ~ g is proved when every monomial of N - D is dominated by a monomial of D (exponents no lower in every variable, higher in one): then (N - D)/D tends to 0 however the variables grow.
+
 #% section
 # Examples
 
@@ -32,6 +35,11 @@ asymptotic_equivalent(sin(x), x, x -> 0)
 asymptotic_equivalent(x, -x^2, x -> inf)
 #% output
 #= false
+
+#% cell
+asymptotic_equivalent(x^2 + 5*x + y^2, x^2 + y^2, [x, y] -> [inf, inf])
+#% output
+#= true
 
 #% section
 # See also

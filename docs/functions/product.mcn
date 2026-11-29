@@ -19,6 +19,9 @@
 # With symbolic or infinite bounds closed forms are found for constant, power and exponential factors (`2^n`, `x^(n (n + 1)/2)`), and for rational functions of the index through `pochhammer`, `gamma` and `factorial`: telescoping products (`1 + 1/k` gives `1 + n`), products of linear factors, and to infinity with Euler's reflection formula (`sinh(pi)/pi`).
 
 #% item
+# Factors `gamma(k + c)` and `factorial(k + c)` to a symbolic bound give Barnes G-functions: the product of gamma(k + c) for k from a to n is `barnes_g(n + c + 1)/barnes_g(a + c)`.
+
+#% item
 # With an inexact factor or bound the product is numeric, as `n_product`.
 
 #% item

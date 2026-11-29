@@ -648,6 +648,19 @@ fn machine_call<'h>(
             }
         }
     }
+    // an integrand whose values leave the machine range (exp(3000 t) at t = 1): the integral on balls, whose
+    // exponents are unbounded, at the 16 digits of a machine number
+    if let Outcome::NotNumeric(pt) = &outcome {
+        if vars.len() == 1 && points.len() == 1 && pt.len() == 1 && overflows(cx, ar, f, vars[0], pt[0])? {
+            let mut o2 = opts.clone();
+            o2.digits = Some(16);
+            if let Reply::Done(v) = ball_call(cx, ar, f, vars, points, &o2)? {
+                if !is_failure(h, v) {
+                    return Ok(Reply::Done(v));
+                }
+            }
+        }
+    }
     let complex_point = match &outcome {
         Outcome::NotNumeric(pt) => pt.len() == vars.len() && complex_at(cx, f, &all, pt)?,
         _ => false,
@@ -691,6 +704,20 @@ fn machine_call<'h>(
         return reply(cx, ar, f, vars, outcome, opts);
     }
     reply(cx, ar, f, vars, outcome, opts)
+}
+
+/// Is `f` at `x = t` a real number outside the machine range: not finite as a machine number, a finite real ball
+/// of 20 digits at a rational point next to it?
+fn overflows<'h>(cx: &mut NativeCx<'_, '_, 'h>, ar: &Arith<'h, Heap>, f: T<'h>, x: Sym, t: f64) -> Res<bool> {
+    let h = cx.heap();
+    let xt = h.sym_term(x);
+    let at_machine = cx.eval(h.call(h.sym("rewrite"), &[f, h.call(h.sym(names::RULE), &[xt, h.real(t)])]))?;
+    if ar.num(at_machine).is_some_and(|n| matches!(n, Num::Real(Real::Machine(v)) if v.is_finite())) {
+        return Ok(false);
+    }
+    let tb = cx.eval(h.call(h.sym("rationalize"), &[h.real(t), h.int(0)]))?;
+    let at_ball = cx.eval(h.call(h.sym("n"), &[h.call(h.sym("rewrite"), &[f, h.call(h.sym(names::RULE), &[xt, tb])]), h.int(20)]))?;
+    Ok(matches!(ar.num(at_ball), Some(Num::Real(Real::Ball(..)))))
 }
 
 /// Builds the machine integrand of a substituted expression in the given variables (real compiled, or complex

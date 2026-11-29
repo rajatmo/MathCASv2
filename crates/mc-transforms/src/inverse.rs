@@ -660,6 +660,13 @@ pub fn inverse_bilateral<'h>(cx: &mut NativeCx<'_, '_, 'h>, tc: &Cx<'_, 'h>, big
             }
         }
     }
+    // exp(c2 s^2 + c1 s + c0)/s: the integral of the Gaussian, integrate(g(u), [u, -inf, t]) = (exp(c0)/2) (1 +
+    // erf((t + c1)/(2 sqrt(c2)))) on a strip right of 0, minus exp(c0) on one left of 0, and the mean of the two
+    // ((exp(c0)/2) erf(...), the principal value of 1/s, sign(t)/2) without a strip (division by s is integration,
+    // Doetsch section 24)
+    if let Some(v) = gauss_over_s(cx, b, rest, s, t, lo, hi)? {
+        return Ok(Some(cx.eval(b.mul(&[c, v]))?));
+    }
     // delays exp(a s) G(s): g(t + a)
     let ts = terms(b, f);
     if ts.len() > 1 && !rational_in(b, f, s) {
@@ -761,6 +768,46 @@ pub fn inverse_bilateral<'h>(cx: &mut NativeCx<'_, '_, 'h>, tc: &Cx<'_, 'h>, big
     let rgt = trig_form(cx, b, rgt)?;
     let ge = h.call(h.sym("greater_equal"), &[t, b.zero()]);
     let v = b.call("piecewise", &[h.call(b.hd.list, &[h.call(b.hd.list, &[l, ge])]), rgt]);
+    Ok(Some(cx.eval(v)?))
+}
+
+/// `exp(c2 s^2 + c1 s + c0)/s` (c2 > 0) on the strip `lo < re(s) < hi` (see the caller), or `None`.
+fn gauss_over_s<'h>(
+    cx: &mut NativeCx<'_, '_, 'h>,
+    b: &Build<'h>,
+    g: T<'h>,
+    s: T<'h>,
+    t: T<'h>,
+    lo: Option<T<'h>>,
+    hi: Option<T<'h>>,
+) -> Res<Option<T<'h>>> {
+    let fs = factors(b, g);
+    if fs.len() != 2 {
+        return Ok(None);
+    }
+    let inv_s = b.powi(s, -1);
+    let Some(e) = fs.iter().copied().find(|&q| q != inv_s) else { return Ok(None) };
+    if !fs.contains(&inv_s) {
+        return Ok(None);
+    }
+    let Some((n, [u])) = call_of(b, e) else { return Ok(None) };
+    if n != "exp" {
+        return Ok(None);
+    }
+    let cl = apply(cx, b, "coefficient_list", &[*u, s])?;
+    let Some(&[c0, c1, c2]) = args_of(b, cl, b.hd.list) else { return Ok(None) };
+    if ![c0, c1, c2].iter().all(|&k| is_free(b, k, s)) || sign(cx, b, c2)? != Some(1) {
+        return Ok(None);
+    }
+    // the constant beside erf/2: 1/2 right of the pole at 0, -1/2 left of it, 0 for the principal value
+    let side = match (lo, hi) {
+        (None, None) => b.zero(),
+        (Some(l), _) if sign(cx, b, l)?.is_some_and(|x| x >= 0) => b.rat(1, 2),
+        (_, Some(u)) if sign(cx, b, u)?.is_some_and(|x| x <= 0) => b.rat(-1, 2),
+        _ => return Ok(None),
+    };
+    let arg = b.div(b.add(&[t, c1]), b.mul(&[b.int(2), b.pow(c2, b.rat(1, 2))]));
+    let v = b.mul(&[b.call("exp", &[c0]), b.add(&[side, b.mul(&[b.rat(1, 2), b.call("erf", &[arg])])])]);
     Ok(Some(cx.eval(v)?))
 }
 

@@ -16,6 +16,9 @@
 # The point `a` may be a number, a symbolic expression, `inf` or `-inf`.
 
 #% item
+# At `inf`, a product of powers of the variable and of gamma, factorial, pochhammer and binomial factors whose arguments hold another symbol is taken from the leading term of Stirling's series (Gauss's `n^x n!/pochhammer(x, n + 1)` tends to `gamma(x)`, for x not an integer <= 0).
+
+#% item
 # The limit may be `inf` or `-inf`.
 
 #% item

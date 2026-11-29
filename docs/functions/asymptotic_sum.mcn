@@ -15,6 +15,12 @@
 #% item
 # `asymptotic_sum(f, k, [k, inf, m])` expands the indefinite sum F (with F(k + 1) - F(k) = f(k)); without a closed form, by the Euler-Maclaurin formula from the expansion of f in powers of k and log(k), without a constant term. `asymptotic_sum(f, k, [x, inf, m])` with a parameter x sums the expansion of f in x term by term. Both are checked: the expansion of F(k + 1) - F(k) - f vanishes to the order asked for.
 
+#% item
+# A summand whose ratio f(k + 1)/f(k) is a rational function of k tending to r (not 1 or -1), such as `1/k!` or `exp(-5 k)/(k + 1)^2`, gets the tail T(k) = sum of f(j) for j >= k as f(k) times a series in 1/k (f written by Stirling's series when it has factorials), or, for r^k times a rational function g, by Euler's transformation in the differences of g; m is then the number of terms. The indefinite sum is the partial sum from 1, F(k) = (sum from 1 to inf) - T(k), so F(1) = 0; a sum to n + c is (sum from a to inf) - T(n + c + 1). The constant is exact when the infinite sum has a closed form and a machine number otherwise. Each tail is checked numerically at k = 60 and 120.
+
+#% item
+# Factors `boole(k > c)` and `piecewise([[v, k >= c]], 0)` with a number c cut the range of k first.
+
 #% section
 # Examples
 
@@ -43,6 +49,24 @@ asymptotic_sum(1/(k^3 + a), [k, 1, inf], [a, 0, 1])
 asymptotic_sum(polygamma(k)/(k + 1), k, [k, inf, 2])
 #% output
 #= (1/2)*log(k)^2 + (-1/8 - (1/12)*log(k))/k^2 + (3/2 + (1/2)*log(k))/k
+
+#% text
+# Factorial and exponentially small terms, by the ratio of consecutive terms:
+
+#% cell
+asymptotic_sum(1/factorial(k), k, [k, inf, 2])
+#% output
+#= -1 + e - (1 + 11/(12*k))*2^(1/2)*exp(k)*k^(-1/2 - k)/(2*pi^(1/2))
+
+#% cell
+asymptotic_sum(1/(e^(7*k)*(k + 1)), [k, 1, n - 1], [n, inf, 1])
+#% output
+#= -1 - log(1 - exp(-7))*exp(7) - exp(7 - 7*n)/((-1 + exp(7))*(1 + n))
+
+#% cell
+asymptotic_sum(boole(x > 2)*pdf(poisson_distribution(m), x), [x, -inf, inf], [m, 0, 5])
+#% output
+#= (1/6)*m^3 - (1/8)*m^4 + (1/20)*m^5
 
 #% section
 # See also

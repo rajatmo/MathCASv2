@@ -15,6 +15,9 @@
 #% item
 # As in `series` at `inf`, order m keeps every term whose power of 1/x is at most m, fractional powers included: `(k^(13/4) - 1)/(k^(13/4) + 1)` gives `1 + 8/(9 k^(9/4))` at order 3 and adds `k^(-13/4)` at order 4.
 
+#% item
+# A product of factorials or gammas of k + c to n is a quotient of Barnes G-functions, expanded at infinity by log G(z + 1) = z^2/2 log z - 3 z^2/4 + z/2 log(2 pi) - log z/12 + 1/12 - log(glaisher) + ... (valid for |arg z| < pi); `n -> inf` gives the leading term, whose quotient by the product tends to 1.
+
 #% section
 # Examples
 
@@ -40,6 +43,11 @@ asymptotic_product((k + 1)/k, [k, 1, n], [n, 2, 1])
 asymptotic_product((k^(13/4) - 1)/(k^(13/4) + 1), k, [k, inf, 4])
 #% output
 #= 1 + 8/(9*k^(9/4)) + k^(-13/4)
+
+#% cell
+asymptotic_product(factorial(k)*k^2, [k, 1, n], n -> inf)
+#% output
+#= 2*2^((1/2)*(1 + n))*exp(1/12 - 3*n - (3/4)*n^2)*n^(17/12 + 3*n + (1/2)*n^2)*pi^(1 + (1/2)*(1 + n))/glaisher
 
 #% section
 # See also

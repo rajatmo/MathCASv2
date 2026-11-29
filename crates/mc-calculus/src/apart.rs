@@ -206,18 +206,40 @@ fn has_x_denominator<'h>(b: &Build<'h>, e: T<'h>, x: T<'h>) -> bool {
     false
 }
 
+/// A kernel without variables: numbers and the named constants, combined by any functions (`sqrt(2)`, `exp(1/3)`).
+fn constant_kernel<'h>(h: &'h mc_core::Heap, k: T<'h>) -> bool {
+    const CONSTANTS: &[&str] = &["pi", "e", "euler_gamma", "catalan", "golden_ratio", "im"];
+    let mut stack = vec![k];
+    // shared subterms are visited once (a term can be a DAG far larger than its tree)
+    let mut seen = rustc_hash::FxHashSet::default();
+    while let Some(u) = stack.pop() {
+        if !seen.insert(u) {
+            continue;
+        }
+        match h.view(u) {
+            View::Sym(s) if !CONSTANTS.contains(&h.sym_name(s).as_str()) => return false,
+            View::App { args, .. } => stack.extend_from_slice(args),
+            _ => {}
+        }
+    }
+    true
+}
+
 fn decompose<'h>(b: &Build<'h>, e: T<'h>, x: Option<T<'h>>, m: &mut Meter) -> WorkResult<Option<T<'h>>> {
     let h = b.heap();
     let hd = Heads::new(h);
     let conv = Conv::rational(&b.ar, &hd);
     let (ring, _) = conv.ring(&[e], &[], m)?;
-    // the variable
+    // the variable: the only kernel that is not a constant (e, pi, sqrt(2) are coefficients)
     let x = match x {
         Some(x) => x,
-        None => match ring.kernels.as_slice() {
-            [k] if matches!(h.view(*k), View::Sym(_)) => *k,
-            _ => return Ok(None),
-        },
+        None => {
+            let vars: Vec<T<'h>> = ring.kernels.iter().copied().filter(|&k| !constant_kernel(h, k)).collect();
+            match vars.as_slice() {
+                [k] if matches!(h.view(*k), View::Sym(_)) => *k,
+                _ => return Ok(None),
+            }
+        }
     };
     if is_free(b, e, x) {
         return Ok(Some(e));

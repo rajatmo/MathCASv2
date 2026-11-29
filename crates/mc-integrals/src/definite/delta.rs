@@ -1,7 +1,8 @@
 //! Integrals with a `dirac_delta` factor (decision IOSYM.10).
 //!
 //! `integrate(g dirac_delta(u), [x, a, b])` is the sum of `g(r)/|u'(r)|` over the simple real zeros `r` of `u`
-//! strictly inside `(a, b)` (found by `solve`, on a bounded interval when `u` is not rational); a zero at a bound
+//! strictly inside `(a, b)` (found by `solve`, on a bounded interval when `u` is not rational: an infinite end is
+//! replaced by a bound outside which a dominant polynomial term leaves no zero, [`zero_bound`]); a zero at a bound
 //! leaves the call. `integrate(g derivative(n)(dirac_delta)(x - c), [x, a, b])` is `(-1)^n g^(n)(c)` for `c` inside.
 //! The antiderivative of `g dirac_delta(p x + q)` is `g(r)/|p| heaviside_theta(x - r)` with `r = -q/p`.
 use super::{cmp, point, subst, Pt};
@@ -104,7 +105,17 @@ pub(crate) fn definite<'h>(cx: &mut NativeCx<'_, '_, 'h>, b: &Build<'h>, f: T<'h
         if let (Pt::Fin(l), Pt::Fin(r)) = (p, q) {
             eq = h.call(h.sym("and"), &[eq, h.call(h.sym("less_equal"), &[l, x]), h.call(h.sym("less_equal"), &[x, r])]);
         } else if linear(cx, b, u, x)?.is_none() && !polynomial(b, u, x) {
-            return Ok(None);
+            // an infinite end: the zeros lie in [-R, R] when a polynomial term dominates the rest there
+            let Some(big) = zero_bound(cx, b, u, x)? else { return Ok(None) };
+            let l = match p {
+                Pt::Fin(l) => l,
+                _ => b.neg(big),
+            };
+            let r = match q {
+                Pt::Fin(r) => r,
+                _ => big,
+            };
+            eq = h.call(h.sym("and"), &[eq, h.call(h.sym("less_equal"), &[l, x]), h.call(h.sym("less_equal"), &[x, r])]);
         }
         let sols = apply(cx, b, "solve", &[eq, x, h.sym_term(h.sym("reals"))])?;
         let View::App { head, args: sols } = h.view(sols) else { return Ok(None) };
@@ -137,6 +148,76 @@ pub(crate) fn definite<'h>(cx: &mut NativeCx<'_, '_, 'h>, b: &Build<'h>, f: T<'h
     };
     let total = cx.eval(total)?;
     Ok(Some(if flip { b.neg(total) } else { total }))
+}
+
+/// A number `R` with no real zero of `u` outside `(-R, R)`, or `None`. `u` (expanded) is a sum of terms `c x^k`
+/// and `c x^k g` with `c` a real number and `g` a product of bounded functions of x (`sin`, `cos`, `tanh`, `atan`,
+/// `erf`, `sech`: |g| <= M, the product of their bounds); when the polynomial terms have a degree n above every k
+/// of the bounded terms, for |x| >= 1 the rest is at most S |x|^(n - 1) with S the sum of the |c| M of the terms
+/// below degree n, so the leading term |c_n| |x|^n wins for |x| > S/|c_n| (a Cauchy bound): R = max(1, S/|c_n|) + 1.
+fn zero_bound<'h>(cx: &mut NativeCx<'_, '_, 'h>, b: &Build<'h>, u: T<'h>, x: T<'h>) -> Res<Option<T<'h>>> {
+    let h = b.heap();
+    let e = apply(cx, b, "expand", &[u])?;
+    let terms: Vec<T<'h>> = match h.view(e) {
+        View::App { head, args } if b.sym_of(head) == Some(b.hd.add) => args.to_vec(),
+        _ => vec![e],
+    };
+    let number = |cx: &mut NativeCx<'_, '_, 'h>, t: T<'h>| -> Res<Option<f64>> {
+        let v = cx.eval(h.call(h.sym("n"), &[t]))?;
+        Ok(match h.view(v) {
+            View::Int(i) => Some(i as f64),
+            View::Real(r) if r.is_finite() => Some(r),
+            _ => None,
+        })
+    };
+    // (degree, |c| M, bounded?) per term
+    let mut parts = vec![];
+    for t in terms {
+        let factors: Vec<T<'h>> = match h.view(t) {
+            View::App { head, args } if b.sym_of(head) == Some(b.hd.mul) => args.to_vec(),
+            _ => vec![t],
+        };
+        let (mut k, mut c, mut m, mut bounded) = (0i64, 1.0f64, 1.0f64, false);
+        for f in factors {
+            if is_free(b, f, x) {
+                let Some(v) = number(cx, f)? else { return Ok(None) };
+                c *= v;
+                continue;
+            }
+            if f == x {
+                k += 1;
+                continue;
+            }
+            match h.view(f) {
+                View::App { head, args: &[base, ex] } if b.sym_of(head) == Some(b.hd.pow) && base == x => match h.view(ex) {
+                    View::Int(j) if j >= 0 => k += j,
+                    _ => return Ok(None),
+                },
+                View::App { head, args: &[_] } => {
+                    let bound = match b.sym_of(head).map(|s| h.sym_name(s)).as_deref() {
+                        Some("sin" | "cos" | "tanh" | "erf" | "sech") => 1.0,
+                        Some("atan") => std::f64::consts::FRAC_PI_2,
+                        _ => return Ok(None),
+                    };
+                    m *= bound;
+                    bounded = true;
+                }
+                _ => return Ok(None),
+            }
+        }
+        parts.push((k, c.abs() * m, bounded));
+    }
+    let Some(n) = parts.iter().filter(|p| !p.2).map(|p| p.0).max() else { return Ok(None) };
+    if parts.iter().any(|p| p.2 && p.0 >= n) {
+        return Ok(None);
+    }
+    let lead: f64 = parts.iter().filter(|p| !p.2 && p.0 == n).map(|p| p.1).sum();
+    if lead <= 0.0 || parts.iter().filter(|p| !p.2 && p.0 == n).count() != 1 {
+        return Ok(None);
+    }
+    let s: f64 = parts.iter().filter(|p| p.0 < n || p.2).map(|p| p.1).sum();
+    let r = (s / lead).max(1.0) + 1.0;
+    Ok(Some(b.int(r.ceil() as i64)))
 }
 
 /// Is `t` a polynomial in `x`?

@@ -9,6 +9,9 @@
 #% text
 # `integrate_change_variables(inactive(integrate)(f, x, y), [u, v], [eq1, eq2])` changes several variables, with the absolute value of the Jacobian determinant.
 
+#% text
+# `integrate_change_variables(inactive(integrate)(f, x, y), [u, v], "Cartesian" -> "Polar")` (or `"PlanarParabolic"`) changes to named coordinates of the plane.
+
 #% section
 # Details
 
@@ -17,6 +20,12 @@
 
 #% item
 # The result is still inactive: `activate` evaluates it.
+
+#% item
+# Named coordinates: `"Polar"` is x = r cos(t), y = r sin(t) with r >= 0, -pi < t <= pi (Jacobian r); `"PlanarParabolic"` is x = (u^2 - v^2)/2, y = u v with v >= 0 (Jacobian u^2 + v^2). An indefinite integral carries the range of the coordinates as `assumptions:`.
+
+#% item
+# A definite integral `[x, a, b], [y, c(x), d(x)]` in polar coordinates gets limits `[r, r0, r1], [t, t0, t1]` when the region is that polar rectangle (proved by its boundary lying in the rectangle and the two areas being equal); another region leaves the call unevaluated.
 
 #% section
 # Examples
@@ -48,6 +57,11 @@ activate(integrate_change_variables(inactive(integrate)(exp(2*x), [x, 1, 3]), u,
 integrate_change_variables(inactive(integrate)(sin(2*x)*cos(2*y), x, y), [u, v], [u == 2*x, v == 2*y])
 #% output
 #= inactive(integrate)((1/4)*cos(v)*sin(u), u, v)
+
+#% cell
+integrate_change_variables(inactive(integrate)(x^2 + y^2, [x, 0, 1], [y, 0, sqrt(1 - x^2)]), [r, θ], "Cartesian" -> "Polar")
+#% output
+#= inactive(integrate)(r^3, [r, 0, 1], [θ, 0, (1/2)*pi])
 
 #% section
 # See also
