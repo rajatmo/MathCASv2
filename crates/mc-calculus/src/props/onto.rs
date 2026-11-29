@@ -62,7 +62,24 @@ pub fn decide<'h>(cx: &mut NativeCx<'_, '_, 'h>, b: &Build<'h>, s: &Spec<'h>, w:
     if s.speed && !ps.is_empty() {
         return Ok(None);
     }
-    let a = match w {
+    // a polynomial map of the plane: Hadamard's theorem and the sign of the Jacobian (exact cases only)
+    let cone = if w == Want::Surjective { super::hadamard::homogeneous_onto(cx, b, s, &ps)? } else { None };
+    let plane = if let Some(c) = cone {
+        Some(if cx.is_true(c) || cx.is_false(c) { Ans::Bool(cx.is_true(c)) } else { under_facts(cx, b, s, Ans::When(c))? })
+    } else {
+        match super::hadamard::plane_map(cx, b, s, &ps)? {
+        Some((good, fold)) => match w {
+            Want::Surjective => cx.is_true(good).then_some(Ans::Bool(true)),
+            _ if cx.is_true(good) => Some(Ans::Bool(true)),
+            _ if cx.is_true(fold) => Some(Ans::Bool(false)),
+            _ => Some(under_facts(cx, b, s, Ans::When(good))?),
+        },
+        None => None,
+        }
+    };
+    let a = match plane {
+        Some(a) => a,
+        None => match w {
         Want::Surjective => surjective(cx, b, s, &ps)?,
         Want::Injective => injective(cx, b, s, &ps)?,
         Want::Bijective => {
@@ -79,6 +96,7 @@ pub fn decide<'h>(cx: &mut NativeCx<'_, '_, 'h>, b: &Build<'h>, s: &Spec<'h>, w:
                 }
             }
         }
+        },
     };
     Ok(match a {
         Ans::Bool(v) => Some(cx.bool(v)),

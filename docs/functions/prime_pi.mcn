@@ -82,6 +82,17 @@ prime_pi(prime(500))
 #% output
 #= [5761455, 5428681.023790647]
 
+#% subsection
+# Possible issues
+
+#% text
+# Near `10^16`, `10^17`, `10^18` the tabulated counts are corrected by testing the integers between:
+
+#% cell
+prime_pi(10^17 + 1)
+#% output
+#= 2623557157654233
+
 #% section
 # See also
 

@@ -73,6 +73,17 @@ interpolating_polynomial([[0, 1], [4, 2], [9, 3], [16, 4]], x, modulus: 47)
 #% output
 #= 1 + x*(12 + (-4 + x)*(6 + 31*(-9 + x)))
 
+#% subsection
+# Scope
+
+#% text
+# Entries `[point, value, gradient]`; a gradient entry `automatic` is unknown, and monomials that no condition sees are left out:
+
+#% cell
+interpolating_polynomial([[[0, 0], 1, [2, 3]], [[1, 0], 7], [[0, 1], 10, [automatic, 15]]], [x, y])
+#% output
+#= 1 + 2*x + 3*y + 4*x^2 + 6*y^2
+
 #% section
 # See also
 

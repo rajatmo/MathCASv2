@@ -27,6 +27,17 @@ six_j_symbol([1, 2, 3], [4, 5, 12])
 #% output
 #= 0
 
+#% subsection
+# Scope
+
+#% text
+# The triangle conditions bound a symbolic entry to a finite run of values, listed one by one:
+
+#% cell
+six_j_symbol([1, 2, 3], [2, m, 2])
+#% output
+#= piecewise([[(1/105)*21^(1/2), m == 1], [(-1/35)*14^(1/2), m == 2], [(2/35)*6^(1/2), m == 3]], 0)
+
 #% section
 # See also
 

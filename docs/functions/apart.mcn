@@ -175,6 +175,20 @@ apart(3*sin(x)/((sin(x) + 1)*(sin(x) + 4)))
 #% output
 #= -1/(1 + sin(x)) + 4/(4 + sin(x))
 
+
+#% text
+# Exponentials of one integer base and rational powers of the variable are taken as the symbol `u`:
+
+#% cell
+apart(2^x/((4^x + 1)*(2^x + 4)))
+#% output
+#= -4/(17*(4 + 2^x)) + (1 + 4*2^x)/(17*(1 + 2^(2*x)))
+
+#% cell
+apart(1/((sqrt(x) + 2)*(sqrt(x) + 3)), x)
+#% output
+#= -1/(3 + x^(1/2)) + (2 + x^(1/2))^-1
+
 #% section
 # See also
 

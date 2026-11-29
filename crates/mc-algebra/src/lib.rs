@@ -36,6 +36,7 @@ pub mod qpoly;
 pub mod realroot;
 pub mod transroot;
 mod transroots;
+pub mod transsys;
 mod rootstruct;
 mod rootsum;
 

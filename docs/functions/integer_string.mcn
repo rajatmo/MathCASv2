@@ -58,6 +58,17 @@ integer_string(-42)
 #% output
 #= "42"
 
+#% subsection
+# Scope
+
+#% text
+# The formal numerals of Japanese legal writing use special characters for 1, 2, 3, 5, 10 and 10^4:
+
+#% cell
+integer_string(8500000, "JapaneseFinancial")
+#% output
+#= "八百伍拾萬"
+
 #% section
 # See also
 

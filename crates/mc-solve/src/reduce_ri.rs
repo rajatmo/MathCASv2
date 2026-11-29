@@ -124,7 +124,8 @@ fn points<'h>(cx: &mut NativeCx<'_, '_, 'h>, t: T<'h>, vars: &[T<'h>]) -> Res<T<
         }
         true
     };
-    let case = |u: T<'h>| -> Option<(T<'h>, T<'h>)> {
+    // `re(z) == c and im_part(z) == d`, or `re(z) == c and (im_part(z) == d1 or im_part(z) == d2 ...)`
+    let case = |u: T<'h>| -> Option<Vec<(T<'h>, T<'h>)>> {
         let (n, a) = name(u)?;
         if n != "and" || a.len() != 2 {
             return None;
@@ -133,7 +134,12 @@ fn points<'h>(cx: &mut NativeCx<'_, '_, 'h>, t: T<'h>, vars: &[T<'h>]) -> Res<T<
             Some((n, &[l, r])) if n == "equal" && l == lhs && constant(r) => Some(r),
             _ => None,
         };
-        Some((side(a[0], re)?, side(a[1], im)?))
+        let c = side(a[0], re)?;
+        let ds: Vec<T<'h>> = match name(a[1]) {
+            Some((n, alts)) if n == "or" => alts.iter().map(|&e| side(e, im)).collect::<Option<Vec<_>>>()?,
+            _ => vec![side(a[1], im)?],
+        };
+        Some(ds.into_iter().map(|d| (c, d)).collect())
     };
     let items: Vec<T<'h>> = match name(t) {
         Some((n, a)) if n == "or" => a.to_vec(),
@@ -141,10 +147,12 @@ fn points<'h>(cx: &mut NativeCx<'_, '_, 'h>, t: T<'h>, vars: &[T<'h>]) -> Res<T<
     };
     let mut out = vec![];
     for &u in &items {
-        let Some((c, d)) = case(u) else { return Ok(t) };
-        let i = cx.eval(h.call(h.sym("complex"), &[h.int(0), h.int(1)]))?;
-        let value = cx.eval(h.call(h.sym("add"), &[c, h.call(h.sym("mul"), &[d, i])]))?;
-        out.push(h.call(h.sym("equal"), &[*z, value]));
+        let Some(cds) = case(u) else { return Ok(t) };
+        for (c, d) in cds {
+            let i = cx.eval(h.call(h.sym("complex"), &[h.int(0), h.int(1)]))?;
+            let value = cx.eval(h.call(h.sym("add"), &[c, h.call(h.sym("mul"), &[d, i])]))?;
+            out.push(h.call(h.sym("equal"), &[*z, value]));
+        }
     }
     Ok(match out.as_slice() {
         [one] => *one,
@@ -256,6 +264,14 @@ impl<'h> Cx<'_, '_, '_, 'h> {
                     ("im_part", [u]) => {
                         let Some(p) = self.pair(*u)? else { return Ok(None) };
                         return Ok(Some((p.1, zero)));
+                    }
+                    // |P + iQ| = (P^2 + Q^2)^(1/2), real (the decomposition reads the radical)
+                    ("abs", [u]) => {
+                        let Some(p) = self.pair(*u)? else { return Ok(None) };
+                        let n2 = self.call("add", &[self.call("pow", &[p.0, h.int(2)]), self.call("pow", &[p.1, h.int(2)])]);
+                        let n2 = self.expand(n2)?;
+                        let r = self.call("pow", &[n2, h.rational(h.int(1), h.int(2))]);
+                        return Ok(Some((self.cx.eval(r)?, zero)));
                     }
                     ("conjugate", [u]) => {
                         let Some(p) = self.pair(*u)? else { return Ok(None) };

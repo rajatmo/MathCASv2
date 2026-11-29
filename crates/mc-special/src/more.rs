@@ -2565,6 +2565,13 @@ impl mc_numeric::library::LibraryFn for ErfFamily {
         let _ = cball::abs;
         Some(CBall::real(v.re).round(p))
     }
+    /// The Fresnel integrals at complex balls by their erf formulas (`ball::boxes`); Dawson's integral has none here.
+    fn ball_complex(&self, args: &[mc_numeric::cball::CBall], p: u64) -> Option<mc_numeric::cball::CBall> {
+        match self.0 {
+            1 | 2 => mc_numeric::cball::fresnel_series(args.first()?, self.0 == 1, p).or_else(|| crate::ball::boxes::complex_box(self.name(), args, p)),
+            _ => None,
+        }
+    }
     fn machine(&self, args: &[f64]) -> mc_numeric::fun::Mach {
         let x = args[0];
         let sp = std::f64::consts::PI.sqrt();

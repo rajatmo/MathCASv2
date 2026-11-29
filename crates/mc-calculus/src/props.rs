@@ -37,6 +37,7 @@
 //! - The searches for refuting points are bounded by their number of points and, for slow functions, by a time
 //!   budget ([`Budget`]) that only cuts a search short (no answer then); it is to become a work count.
 mod domain_form;
+mod hadamard;
 mod inject;
 mod interval;
 mod onto;

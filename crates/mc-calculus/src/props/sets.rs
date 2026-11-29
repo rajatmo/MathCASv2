@@ -1465,6 +1465,16 @@ pub fn meets<'h>(cx: &mut NativeCx<'_, '_, 'h>, b: &Build<'h>, s: &Spec<'h>, ato
             if !polynomial_formula(b, miss, &vars) {
                 return Ok(Meet::Unknown);
             }
+            // a form plus a constant (`x^4 + a x^3 y + y^4 + c == 0`) has no real zero by the signs of the form
+            if let (None, false, View::App { head, args: &[l, rr] }) = (cond_r, complex, h.view(e)) {
+                if b.sym_of(head) == Some(h.sym("equal")) {
+                    if let Some(r) = super::hadamard::form_without_zero(cx, b, b.sub(l, rr), &vars)? {
+                        alts.push(r);
+                        misses.push(cx.eval(h.call(h.sym("or"), &alts))?);
+                        continue;
+                    }
+                }
+            }
             let r = cx.eval(b.call("resolve", &[b.call("for_all", &[cx.list(&vars), miss]), h.sym_term(h.sym("reals"))]))?;
             if is_head(b, r, "resolve") || is_head(b, r, names::FAILURE) || is_head(b, r, "for_all") {
                 return Ok(Meet::Unknown);

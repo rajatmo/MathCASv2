@@ -115,3 +115,9 @@ pub fn install(k: &mut Kernel, h: &Heap, stop: &Arc<AtomicBool>) {
     }
     transwrap::install(k, h, stop);
 }
+
+/// Register the wrappers that run after every other method of the functions they wrap (call after `mc-cad` is
+/// installed): `find_instance` of analytic equations over the complex numbers by certified roots.
+pub fn install_late(k: &mut Kernel, h: &Heap, stop: &Arc<AtomicBool>) {
+    transwrap::install_late(k, h, stop);
+}

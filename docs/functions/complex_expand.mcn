@@ -140,6 +140,20 @@ complex_expand(sqrt(x))
 #% output
 #= x^(1/2)
 
+
+#% text
+# `target_functions: conjugate` writes `re(z)` and `im_part(z)` through `conjugate(z)`; `[abs, arg]` through the polar form:
+
+#% cell
+complex_expand(re(sin(z)), z, target_functions: conjugate)
+#% output
+#= cos((1/2)*(z - conjugate(z)))*sin((1/2)*(z + conjugate(z)))
+
+#% cell
+complex_expand(re(tan(z)), z, target_functions: [abs, arg])
+#% output
+#= sin(2*abs(z)*cos(arg(z)))/(cos(2*abs(z)*cos(arg(z))) + cosh(2*abs(z)*sin(arg(z))))
+
 #% section
 # See also
 

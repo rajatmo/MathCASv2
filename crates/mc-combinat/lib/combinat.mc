@@ -727,10 +727,24 @@ fn cfk_fix(f, g) = {
   if a1 < a2 then r1 else if a2 < a1 then r2 else failure(divergent)
 }
 fn cfk_inf(f, g, i) = if free_of(f, i) and free_of(g, i) and is_numeric(f) and is_numeric(g) then cfk_fix(f, g) else failure(infinite_continued_fraction)
+fn cfk_gen_opt(o) = not is_atom(o) and head(o) === options and length(o) == 1 and o[1][1] === generate_conditions and o[1][2] === true
 fn continued_fraction_k(held f, held g, held sp) = {
-  let s = cfk_spec(quote(sp)[1])
-  if s[3] === inf then cfk_inf(unquote(quote(f)), unquote(quote(g)), s[1])
-  else cfk_value(cfk_terms(unquote(quote(f)), s), cfk_terms(unquote(quote(g)), s))
+  let o = quote(sp)[1]
+  if cfk_gen_opt(o) then {
+    let sg = unquote(quote(g))
+    if is_list(sg) and last(cfk_spec(sg)) === inf and free_of(unquote(quote(f)), cfk_spec(sg)[1]) then cfk_conditions(unquote(quote(f)), cfk_spec(sg)[1]) else failure(argument, continued_fraction_k)
+  } else {
+    let s = cfk_spec(o)
+    if s[3] === inf then cfk_inf(unquote(quote(f)), unquote(quote(g)), s[1])
+    else cfk_value(cfk_terms(unquote(quote(f)), s), cfk_terms(unquote(quote(g)), s))
+  }
+}
+# generate_conditions: true with a symbolic constant denominator g: the limit 2/(g + sqrt(g^2 + 4)) of K(1/g) with
+# the condition that the two roots of z^2 + g z - 1 differ in modulus (|g - d| < |g + d|, d = sqrt(g^2 + 4)), under
+# which the convergents converge (Lorentzen and Waadeland, Continued Fractions, 1.1 and 4.2)
+fn cfk_conditions(g, i) = {
+  let d = sqrt(g^2 + 4)
+  if is_numeric(g) then cfk_inf(1, g, i) else conditional_expression(2/(g + d), abs(g - d) - abs(g + d) < 0)
 }
 fn continued_fraction_k(held g, held sp) = {
   let s = cfk_spec(quote(sp)[1])
@@ -786,6 +800,58 @@ rule six_j_symbol([j1_, j2_, j3_], [j4_, j5_, j6_]) := {
 # integer by the definition of the angular momenta), so the symbol is 0
 fn am_off(x) = is_numeric(x) and not is_integer(2*x)
 rule six_j_symbol([j1_, j2_, j3_], [j4_, j5_, j6_]) := 0 when am_off(j1) or am_off(j2) or am_off(j3) or am_off(j4) or am_off(j5) or am_off(j6)
+
+# Symbolic arguments (selection rules as conditions, each value sampled against the numeric rules):
+# - one symbolic magnetic number with numeric momenta: the rule m = m1 + m2 forces its value, so the coefficient is
+#   piecewise([[value at the forced number, symbol == forced number]], 0);
+# - the stretched case j = j1 + j2, m = m1 + m2 with symbolic momenta (Varshalovich, Quantum Theory of Angular
+#   Momentum, 8.5): <j1 m1 j2 m2 | J M> = sqrt((2 j1)! (2 j2)! (J + M)! (J - M)! / ((2 J)! (j1 + m1)! (j1 - m1)! (j2 + m2)!
+#   (j2 - m2)!)), nonzero when j1 +- m1 and j2 +- m2 are nonnegative integers;
+# - one symbolic entry of a 6j symbol: the triangle conditions bound it to a finite run of values, listed one by one.
+fn am_momenta_numeric(j1, j2, j) = is_rational(j1) and is_rational(j2) and is_rational(j) and am_hint(j1) and am_hint(j2) and am_hint(j)
+fn am_ms_numeric(m) = is_rational(m) and am_hint(m)
+# which of the three magnetic numbers is the one symbol (0 when none or several); the others are numbers
+fn am_forced_index(m1, m2, m) = {
+  let sy = [is_symbol(m1) and am_ms_numeric(m2) and am_ms_numeric(m), is_symbol(m2) and am_ms_numeric(m1) and am_ms_numeric(m), is_symbol(m) and am_ms_numeric(m1) and am_ms_numeric(m2)]
+  let i = select(range(3), k => sy[k])
+  if length(i) == 1 then i[1] else 0
+}
+# the coefficient (sg = 1: Clebsch-Gordan with M = m; sg = -1: 3j symbol with M = -m) at the forced number
+fn am_forced(sg, j1, m1, j2, m2, j, m) = {
+  let k = am_forced_index(m1, m2, m)
+  let v = if k == 1 then sg*m - m2 else if k == 2 then sg*m - m1 else sg*(m1 + m2)
+  let a1 = if k == 1 then v else m1
+  let a2 = if k == 2 then v else m2
+  let a3 = if k == 3 then v else m
+  let cg = if am_zero(j1, a1, j2, a2, j, sg*a3) then 0 else cg_value(j1, a1, j2, a2, j, sg*a3)
+  let val = if sg == 1 or cg === 0 then cg else (-1)^(j1 - j2 - a3)/sqrt(2*j + 1)*cg
+  if val === 0 then 0 else piecewise([[val, [m1, m2, m][k] == [a1, a2, a3][k]]], 0)
+}
+rule clebsch_gordan([j1_, m1_], [j2_, m2_], [j_, m_]) := am_forced(1, j1, m1, j2, m2, j, m) when am_momenta_numeric(j1, j2, j) and am_forced_index(m1, m2, m) > 0
+rule three_j_symbol([j1_, m1_], [j2_, m2_], [j3_, m3_]) := am_forced(-1, j1, m1, j2, m2, j3, m3) when am_momenta_numeric(j1, j2, j3) and am_forced_index(m1, m2, m3) > 0
+# the stretched case
+fn am_stretch_sym(j1, m1, j2, m2, j, m) = not am_ready(j1, m1, j2, m2, j, m) and expand(j - j1 - j2) === 0 and expand(m - m1 - m2) === 0
+fn am_stretch_cond(j1, m1, j2, m2) = element(j1 + m1, integers) and element(j1 - m1, integers) and element(j2 + m2, integers) and element(j2 - m2, integers) and j1 + m1 >= 0 and j1 - m1 >= 0 and j2 + m2 >= 0 and j2 - m2 >= 0
+fn am_stretch_root(j1, m1, j2, m2, top) = sqrt(factorial(2*j1)*factorial(2*j2)*factorial(j1 + j2 + m1 + m2)*factorial(j1 + j2 - m1 - m2)/(factorial(top)*factorial(j1 + m1)*factorial(j1 - m1)*factorial(j2 + m2)*factorial(j2 - m2)))
+rule clebsch_gordan([j1_, m1_], [j2_, m2_], [j_, m_]) := piecewise([[am_stretch_root(j1, m1, j2, m2, 2*(j1 + j2)), am_stretch_cond(j1, m1, j2, m2)]], 0) when am_stretch_sym(j1, m1, j2, m2, j, m)
+rule three_j_symbol([j1_, m1_], [j2_, m2_], [j3_, m3_]) := piecewise([[(-1)^(j1 - j2 + m1 + m2)*am_stretch_root(j1, m1, j2, m2, 2*(j1 + j2) + 1), am_stretch_cond(j1, m1, j2, m2)]], 0) when am_stretch_sym(j1, m1, j2, m2, j3, -m3)
+# 6j with one symbolic entry: the triples that hold it bound it to [lo, hi]; the values are those of the numeric rule
+fn am6_triples(a) = [[a[1], a[2], a[3]], [a[1], a[5], a[6]], [a[4], a[2], a[6]], [a[4], a[5], a[3]]]
+fn am6_ok(a) = {
+  let sy = select(range(6), i => not is_numeric(a[i]))
+  length(sy) == 1 and is_symbol(a[sy[1]]) and every(select(range(6), i => i != sy[1]), i => is_rational(a[i]) and am_hint(a[i]) and a[i] >= 0)
+}
+fn am6_value(a) = {
+  let s = select(range(6), i => not is_numeric(a[i]))[1]
+  let x = a[s]
+  let ts = select(am6_triples(a), t => member(t, x))
+  let rest = map(t => select(t, u => u !== x), ts)
+  let lo = max(map(r => abs(r[1] - r[2]), rest))
+  let hi = min(map(r => r[1] + r[2], rest))
+  let rows = select(map(v => [six_j_symbol([if s == 1 then v else a[1], if s == 2 then v else a[2], if s == 3 then v else a[3]], [if s == 4 then v else a[4], if s == 5 then v else a[5], if s == 6 then v else a[6]]), x == v], if lo > hi then [] else range(lo, hi)), r => r[1] !== 0)
+  if length(rows) == 0 then 0 else piecewise(rows, 0)
+}
+rule six_j_symbol([j1_, j2_, j3_], [j4_, j5_, j6_]) := am6_value([j1, j2, j3, j4, j5, j6]) when am6_ok([j1, j2, j3, j4, j5, j6])
 
 # wigner_d([j, m1, m2], theta): the Wigner small d function d^j_(m2, m1)(theta) (Sakurai's convention, from the
 # explicit sum over s of Wigner's formula); wigner_d([j, m1, m2], theta, phi): the same times exp(i m2 phi);
@@ -1192,7 +1258,17 @@ fn ex_opt(o) = not is_atom(o) and head(o) === options and length(o) == 1 and o[1
 fn ex_list(f, p) = { let l = fsf_list_of(f, p); join([l[1]], sort(rest(l))) }
 rule factor_list(p_, o_) := ex_list(factor(p, o), p) when ex_opt(o) and denominator(together(p)) === 1 and fsf_done(factor(p, o))
 rule factor_square_free_list(p_, o_) := ex_list(factor_square_free(p, o), p) when ex_opt(o) and denominator(together(p)) === 1 and fsf_done(factor_square_free(p, o))
-fn fsf_done(f) = is_atom(f) or not (head(f) === factor or head(f) === factor_square_free or head(f) === failure)
+# extension: a finite field F_(p^k): the factors of factor over it, the unit constant an element of the field, the
+# factors by degree and then by their coefficients from the constant up
+fn fe_opt(o) = not is_atom(o) and head(o) === options and length(o) == 1 and o[1][1] === extension and not is_atom(o[1][2]) and head(o[1][2]) === finite_field
+fn fe_list(f, o) = {
+  let l = fsf_list_of(f, 0)
+  let one = finite_field_element(o[1][2], [1])
+  join([[if is_number(l[1][1]) then l[1][1]*one else l[1][1], 1]], rest(l))
+}
+rule factor_list(p_, o_) := fe_list(factor(p, o), o) when fe_opt(o) and fsf_done(factor(p, o))
+rule factor_square_free_list(p_, o_) := fe_list(factor_square_free(p, o), o) when fe_opt(o) and fsf_done(factor_square_free(p, o))
+fn fsf_done(f) =is_atom(f) or not (head(f) === factor or head(f) === factor_square_free or head(f) === failure)
 fn fsf_list_of(f, p) = {
   let ps = if not is_atom(f) and head(f) === mul then map(i => f[i], range(length(f))) else [f]
   let consts = select(ps, fsf_constant)
@@ -1503,6 +1579,29 @@ fn cnf_chars(m) = if m == 0 then [38646] else {
 }
 rule integer_string(n_, s_) := from_characters(cnf_chars(n)) when is_integer(n) and n >= 0 and n < 10^16 and s === "TraditionalChineseFinancial"
 
+# integer_string(n, "JapaneseFinancial"), 0 <= n < 10^16: the formal (daiji) numerals of Japanese legal writing: 1, 2, 3,
+# 5, 10 and 10^4 as the characters 1: U+58F1, 2: U+5F10, 3: U+53C2, 5: U+4F0D, 10: U+62FE and 10^4: U+842C, the other
+# digits, hundred, thousand, 10^8 and 10^12 as in the ordinary numerals; every nonzero digit is written, also a 1 before a
+# unit, and no zeros inside a number
+fn jf_digit(d) = [38646, 22769, 24336, 21442, 22235, 20237, 20845, 19971, 20843, 20061][d + 1]
+fn jf_chars(m) = if m == 0 then [38646] else {
+  let ds = integer_digits(m, 10)
+  let n = length(ds)
+  var out = []
+  for i in range(n) {
+    let p = n - i + 1
+    let u = mod(p - 1, 4)
+    let g = quotient(p - 1, 4)
+    if ds[i] != 0 then {
+      out = append(out, jf_digit(ds[i]))
+      if u > 0 then out = append(out, [25342, 30334, 21315][u])
+    }
+    if u == 0 and g > 0 and mod(quotient(m, 10^(4*g)), 10000) != 0 then out = append(out, [33836, 20740, 20806][g])
+  }
+  out
+}
+rule integer_string(n_, s_) := from_characters(jf_chars(n)) when is_integer(n) and n >= 0 and n < 10^16 and s === "JapaneseFinancial"
+
 # integer_string(n, mixed_radix(bs)), (n, mixed_radix(bs), len): the digits as characters 0-9, a-z (radices up to
 # 36), the last len of them (padded with 0)
 fn mr_char(d) = if d < 10 then 48 + d else 87 + d
@@ -1736,3 +1835,40 @@ fn ep_value(f, n) = {
   }
 }
 rule product(f_, it_) := ep_value(f, it[1]) when ds_iter(it) and ep_value(f, it[1]) !== null
+
+# --- integer_name(n, "Ordinal", language: "Spanish"): ordinals 1 to 999, hundreds, tens and units as separate words
+# (the 10 to 19 as single words: décimo, undécimo, duodécimo, decimotercero, ...); the Real Academia's Ortografía
+# lists these forms
+fn es_units() = ["primero", "segundo", "tercero", "cuarto", "quinto", "sexto", "séptimo", "octavo", "noveno"]
+fn es_teens() = ["décimo", "undécimo", "duodécimo", "decimotercero", "decimocuarto", "decimoquinto", "decimosexto", "decimoséptimo", "decimoctavo", "decimonoveno"]
+fn es_tens() = ["", "vigésimo", "trigésimo", "cuadragésimo", "quincuagésimo", "sexagésimo", "septuagésimo", "octogésimo", "nonagésimo"]
+fn es_hundreds() = ["centésimo", "ducentésimo", "tricentésimo", "cuadringentésimo", "quingentésimo", "sexcentésimo", "septingentésimo", "octingentésimo", "noningentésimo"]
+fn es_ordinal(n) = {
+  let h = quotient(n, 100)
+  let r = mod(n, 100)
+  let ws = join(
+    if h > 0 then [es_hundreds()[h]] else [],
+    if r >= 10 and r < 20 then [es_teens()[r - 9]] else join(if r >= 20 then [es_tens()[quotient(r, 10)]] else [], if mod(r, 10) > 0 then [es_units()[mod(r, 10)]] else []))
+  string_join(riffle(ws, " "))
+}
+fn es_opt(o) = not is_atom(o) and head(o) === options and length(o) == 1 and o[1][1] === language and o[1][2] == "Spanish"
+rule integer_name(n_, t_, o_) := es_ordinal(n) when es_opt(o) and t == "Ordinal" and is_integer(n) and n >= 1 and n <= 999
+
+# --- complex_expand(e, z, target_functions: f): the parts re(z), im_part(z) of the complex variables written in the
+# target functions: conjugate (re z = (z + conj z)/2, im z = (z - conj z)/(2 i), the hyperbolic functions of the
+# imaginary argument turned into circular ones: cosh(w) = cos(i w), sinh(w) = -i sin(i w)) or [abs, arg] (re z =
+# abs(z) cos(arg z), im z = abs(z) sin(arg z))
+fn ce_tf(o) = not is_atom(o) and head(o) === options and length(o) == 1 and o[1][1] === target_functions
+fn ce_ic(c) = expand(im*c)
+fn ce_walk(t) = {
+  if is_atom(t) then t
+  else if head(t) === cosh and length(t) == 1 then cos(ce_ic(ce_walk(t[1])))
+  else if head(t) === sinh and length(t) == 1 then -im*sin(ce_ic(ce_walk(t[1])))
+  else apply(head(t), map(ce_walk, apply(list, t)))
+}
+fn ce_subst(r, z, tf) = {
+  if tf === conjugate then ce_walk(rewrite(rewrite(r, re(z) -> (z + conjugate(z))/2), im_part(z) -> (z - conjugate(z))/(2*im)))
+  else rewrite(rewrite(r, re(z) -> abs(z)*cos(arg(z))), im_part(z) -> abs(z)*sin(arg(z)))
+}
+fn ce_known(tf) = tf === conjugate or (is_list(tf) and length(tf) == 2 and tf[1] === abs and tf[2] === arg)
+rule complex_expand(e_, z_, o_) := fold((r, v) => ce_subst(r, v, o[1][2]), complex_expand(e, z), if is_list(z) then z else [z]) when ce_tf(o) and ce_known(o[1][2]) and every(if is_list(z) then z else [z], is_symbol)

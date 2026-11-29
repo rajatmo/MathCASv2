@@ -227,15 +227,19 @@ fn nl_ipm(data, xs) = {
       let monos = map(e => product(map(i => xs[i]^e[i], range(n))), select(tuples(range(0, k), n), e => total(e) <= k))
       if length(monos) > length(conds) then go = false
       else {
-        let a = map(c => map(mo => nl_ipm_at(if c[2] == 0 then mo else d(mo, xs[c[2]]), xs, c[1]), monos), conds)
+        let a0 = map(c => map(mo => nl_ipm_at(if c[2] == 0 then mo else d(mo, xs[c[2]]), xs, c[1]), monos), conds)
         let b = map(c => c[3], conds)
-        let r = rank(a)
-        if r == rank(map(i => append(a[i], b[i]), range(length(b)))) then {
+        # a monomial that no condition sees (its column is zero) cannot be determined and is left out
+        let nz = select(range(length(monos)), j => some(range(length(conds)), i => a0[i][j] !== 0))
+        let a = map(row => map(j => row[j], nz), a0)
+        let ms = map(j => monos[j], nz)
+        let r = rank(a0)
+        if r == rank(map(i => append(a0[i], b[i]), range(length(b)))) then {
           go = false
-          if r == length(monos) then {
-            let cs = map(i => nl_ip_c(i), range(length(monos)))
-            let sol = solve(map(i => total(map(j => a[i][j]*cs[j], range(length(monos)))) == b[i], range(length(b))), cs)
-            if length(sol) == 1 then res = expand(total(map(j => rewrite(cs[j], sol[1])*monos[j], range(length(monos)))))
+          if r == length(ms) then {
+            let cs = map(i => nl_ip_c(i), range(length(ms)))
+            let sol = solve(map(i => total(map(j => a[i][j]*cs[j], range(length(ms)))) == b[i], range(length(b))), cs)
+            if length(sol) == 1 then res = expand(total(map(j => rewrite(cs[j], sol[1])*ms[j], range(length(ms)))))
           }
         }
         k = k + 1

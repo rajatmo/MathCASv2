@@ -410,6 +410,25 @@ fn q_product<'h>(sx: &mut Sx<'_, '_, '_, 'h>, factors: &[T<'h>], k: T<'h>, lo: T
     }
 }
 
+/// Khinchin's constant as its product `prod_{k>=1} (1 + 1/(k (k + 2)))^(log_2 k)` (Khinchin, *Continued
+/// Fractions*, 1964, section 16; the geometric mean of the partial quotients of almost every real number, from the
+/// Gauss-Kuzmin distribution P(a = k) = log_2(1 + 1/(k (k + 2)))), from k = 1 or 2 (the factor at k = 1 is 1).
+fn khinchin_product<'h>(sx: &mut Sx<'_, '_, '_, 'h>, f: T<'h>, k: T<'h>, lo: T<'h>) -> Res<Option<T<'h>>> {
+    if !(lo == sx.int(1) || lo == sx.int(2)) || !sx.contains_any(f, &["log"]) {
+        return Ok(None);
+    }
+    let kk2 = sx.plus(k, 2)?;
+    let kk2 = sx.mul(&[k, kk2])?;
+    let inv = sx.pow(kk2, sx.int(-1))?;
+    let base = sx.plus(inv, 1)?;
+    let lk = sx.ev("log", &[k])?;
+    let l2 = sx.ev("log", &[sx.int(2)])?;
+    let e = sx.div(lk, l2)?;
+    let t = sx.pow(base, e)?;
+    // the canonical form of the summand, compared as a term (no simplification on every product with a log)
+    Ok((t == f).then(|| sx.sym("khinchin")))
+}
+
 /// The closed form of `prod_{k=lo}^{hi} f(k)` for a product of factors: rational factors together, the others
 /// (`c^g(k)`, ...) through `product` itself; `None` when one stays unevaluated.
 pub fn product<'h>(
@@ -436,6 +455,11 @@ pub fn product<'h>(
         let down = some!(product(sx, fm, k, sx.int(1), None, m)?);
         let p = sx.mul(&[f0, up, down])?;
         return Ok(Some(crate::sumfn::tidy(sx, p)?));
+    }
+    if hi.is_none() {
+        if let Some(v) = khinchin_product(sx, f, k, lo)? {
+            return Ok(Some(v));
+        }
     }
     let factors: Vec<T<'h>> = match h.view(f) {
         View::App { head, args } if head == sx.sym(names::MUL) => args.to_vec(),

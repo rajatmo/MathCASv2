@@ -54,6 +54,17 @@ integer_name([12, 123, 1234])
 #% output
 #= ["twelve", "one hundred twenty‐three", "1 thousand 234"]
 
+#% subsection
+# Scope
+
+#% text
+# Ordinals 1 to 999 in Spanish:
+
+#% cell
+integer_name(185, "Ordinal", language: "Spanish")
+#% output
+#= "centésimo octogésimo quinto"
+
 #% section
 # See also
 

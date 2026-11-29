@@ -88,7 +88,9 @@ pub(crate) fn several<'h>(cx: &mut NativeCx<'_, '_, 'h>, stop: &Arc<AtomicBool>,
     }
     let real = match dom.as_deref() {
         Some("reals") => true,
-        None => inequality(h, cond) && !crate::reduce_ri::has_parts(h, cond),
+        // a variable that enters the order relations only through abs (abs(x) < 5) stays complex: abs(x) is the
+        // real quantity there, not x
+        None => real_order(h, cond, &vars) && !crate::reduce_ri::has_parts(h, cond),
         _ => false,
     };
     if dom.as_deref() == Some("integers") && vars.len() >= 2 && !quantified {
@@ -126,7 +128,16 @@ pub(crate) fn several<'h>(cx: &mut NativeCx<'_, '_, 'h>, stop: &Arc<AtomicBool>,
             // order relations, `re`, `im_part`: the real and imaginary parts as two real variables each (equations
             // alone stay with the solver's other methods)
             if inequality(h, cond) || crate::reduce_ri::has_parts(h, cond) {
-                return crate::reduce_ri::complexes(cx, stop, cond, &vars);
+                if let Some(t) = crate::reduce_ri::complexes(cx, stop, cond, &vars)? {
+                    return Ok(Some(t));
+                }
+                // one unknown bounded through abs only, equations not polynomial: solve's families
+                if let ([x], None) = (vars.as_slice(), dom.as_deref()) {
+                    if let Some(t) = crate::domain::complex_by_solve(cx, cond, *x)? {
+                        return Ok(Some(t));
+                    }
+                }
+                return Ok(None);
             }
             return Ok(None);
         }
@@ -430,6 +441,40 @@ fn inequality<'h>(h: &'h impl Store, t: T<'h>) -> bool {
     false
 }
 
+/// Does an order relation of `t` hold a variable outside `abs`, `re`, `im_part` and `arg`, or a parameter (an
+/// order relation free of the variables makes its parameters real, as before)?
+fn real_order<'h>(h: &'h impl Store, t: T<'h>, vars: &[T<'h>]) -> bool {
+    let mut stack = mc_api::walk::Walk::new(t);
+    while let Some(u) = stack.pop() {
+        if let View::App { head, args } = h.view(u) {
+            if let View::Sym(s) = h.view(head) {
+                if matches!(h.sym_name(s).as_str(), "less" | "less_equal" | "greater" | "greater_equal") {
+                    if crate::domain::mentions_outside_parts(h, u, vars) || !mentions_var(h, u, vars) {
+                        return true;
+                    }
+                    continue;
+                }
+            }
+            stack.extend(args.iter().copied());
+        }
+    }
+    false
+}
+
+/// Does `t` mention one of `vars` anywhere?
+fn mentions_var<'h>(h: &'h impl Store, t: T<'h>, vars: &[T<'h>]) -> bool {
+    let mut stack = mc_api::walk::Walk::new(t);
+    while let Some(u) = stack.pop() {
+        if vars.contains(&u) {
+            return true;
+        }
+        if let View::App { args, .. } = h.view(u) {
+            stack.extend(args.iter().copied());
+        }
+    }
+    false
+}
+
 /// Does the formula have a symbol other than `x` and the logical and numeric constants?
 fn has_parameters<'h>(h: &'h impl Store, t: T<'h>, x: T<'h>) -> bool {
     let mut stack = mc_api::walk::Walk::new(t);
@@ -488,6 +533,11 @@ pub(crate) fn reduce<'h>(env: &Env<'h>, args: &[T<'h>], m: &mut Meter) -> WorkRe
     };
     if env.ar.num(x).is_some() || env.as_list(x).is_some() {
         return Ok(env.arg_failure("reduce takes one variable"));
+    }
+    // without a domain, a variable that enters the order relations only through abs is complex: not a problem
+    // of this real algorithm
+    if args.len() == 2 && inequality(env.h(), cond) && !real_order(env.h(), cond, &[x]) {
+        return Ok(env.failure("unsolved", "the complex solutions under these conditions are not found"));
     }
     let mut diffs: Vec<T<'h>> = vec![];
     let c = match parse(env, cond, &mut diffs) {

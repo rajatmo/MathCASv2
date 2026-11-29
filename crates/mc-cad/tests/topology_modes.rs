@@ -102,8 +102,13 @@ fn function_form_of_sets_that_are_everything_or_nothing() {
     let (r, t) = timed(r#"cylindrical_decomposition(exists([z, t], cylindrical_decomposition(t*x*y <= 1 + t^3 and z <= t*z^2 - y*z + 2*t*x, [x, y, z, t], "Function")), [x, y], "Function")"#);
     assert_eq!(r, "true");
     assert!(t < Duration::from_secs(30), "{t:?}");
-    // a heavy sentence stops at the bound on its work
+    // a heavy sentence refuted at infinity: t x y <= 1 + t^3 fails for t -> -inf whatever x, y, z are
     let src = r#"cylindrical_decomposition(exists(z, for_all(t, cylindrical_decomposition(t*x*y <= 1 + t^3 and z <= t*z^2 - y*z + 2*t*x, [x, y, z, t], "Function"))), [x, y], "Function")"#;
+    let (r, t) = timed(src);
+    assert_eq!(r, "false", "{src}");
+    assert!(t < Duration::from_secs(30), "{src}: {t:?}");
+    // a heavy sentence that is not refuted stops at the bound on its work
+    let src = r#"cylindrical_decomposition(for_all(z, exists(t, cylindrical_decomposition(t*x*y <= 1 + t^3 and z <= t*z^2 - y*z + 2*t*x, [x, y, z, t], "Function"))), [x, y], "Function")"#;
     let (r, t) = timed(src);
     assert!(r.starts_with("cylindrical_decomposition("), "{src}: {r}");
     assert!(t < Duration::from_secs(30), "{src}: {t:?}");

@@ -88,7 +88,7 @@ fn angular_momentum() {
     check(&[
         ("clebsch_gordan([1/2, -1/2], [1/2, -1/2], [1, -1])", "1"),
         ("clebsch_gordan([2, 1], [2, 4], [4, 2])", "0"),
-        ("clebsch_gordan([5, 0], [4, m], [1, 0])", "clebsch_gordan([5, 0], [4, m], [1, 0])"),
+        ("clebsch_gordan([5, 0], [4, m], [1, 0])", "piecewise([[(1/33)*165^(1/2), m == 0]], 0)"),
         ("clebsch_gordan([1/2, -1/2], [1, 0], [1/2, -1/2])^2", "1/3"),
         ("three_j_symbol([2, 1], [2, 2], [4, -3])^2", "1/18"),
         ("six_j_symbol([1, 2, 3], [2, 1, 2])^2", "1/525"),

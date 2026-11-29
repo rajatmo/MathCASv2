@@ -600,6 +600,52 @@ pub fn pow(z: &CBall, e: &CBall, p: u64) -> Option<CBall> {
     exp(&l.mul(e, w), p)
 }
 
+/// The Fresnel integral S(z) (`sine`) or C(z) on a complex ball with |z| <= 6, by the power series (DLMF 7.6.4,
+/// 7.6.6) written with u = pi z^2/2: S = z sum (-1)^n u^(2n+1)/((2n+1)! (4n+3)), C = z sum (-1)^n u^(2n)/((2n)!
+/// (4n+1)), the terms u^k/k! built by ball products over the whole region. After the terms below index K (with
+/// K + 1 > 2 M, M >= |u| on the region) the rest is at most sum_(j >= K) M^j/j! <= 2 M^K/K!, which is added to the
+/// radius times |z|. The working precision has log2(e^M) bits more for the cancellation of the terms. `None` beyond
+/// |z| = 6 or on a raised stop flag.
+pub fn fresnel_series(z: &CBall, sine: bool, p: u64) -> Option<CBall> {
+    let up = |b: &Ball| -> f64 {
+        let (l, h) = b.ends();
+        let f = |x: &Float| mc_arith::num::float::dyadic_to_f64(x.neg, &x.man, x.exp).abs();
+        f(&l).max(f(&h))
+    };
+    let mz = up(&z.re).hypot(up(&z.im)) * (1.0 + 1e-12) + 1e-300;
+    if mz.is_nan() || mz > 6.0 {
+        return None;
+    }
+    let m = std::f64::consts::FRAC_PI_2 * mz * mz * (1.0 + 1e-12);
+    let w = p + (m * std::f64::consts::LOG2_E).ceil() as u64 + 24;
+    let half_pi = Const::Pi.ball(w)?.mul(&Ball::from_ratio(1, 2, w), w);
+    let u = z.square(w).mul_real(&half_pi, w);
+    let mut g = CBall::from_i64(1);
+    let mut sum = CBall::from_i64(0);
+    let mut gm = 0.0f64;
+    let mut k: u64 = 0;
+    loop {
+        if stopped() || k > 4000 {
+            return None;
+        }
+        if (k % 2 == 1) == sine {
+            let t = g.mul_real(&Ball::from_ratio(1, (2 * k + 1) as i64, w), w);
+            sum = if (k / 2).is_multiple_of(2) { sum.add(&t, w) } else { sum.sub(&t, w) };
+        }
+        k += 1;
+        g = g.mul(&u, w).mul_real(&Ball::from_ratio(1, k as i64, w), w);
+        // log2 of M^k/k!, rounded up
+        gm += (m / k as f64).log2() + 1e-9;
+        if (k as f64) + 1.0 > 2.0 * m && gm < -(p as f64) - 8.0 {
+            break;
+        }
+    }
+    let v = sum.mul(z, w);
+    let e = Mag::pow2((gm + 2.0 + mz.log2()).ceil() as i64 + 1);
+    let widen = |b: &Ball| Ball { mid: b.mid.clone(), rad: b.rad.add(&e) };
+    Some(CBall::new(widen(&v.re), widen(&v.im)).round(p))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -685,5 +731,23 @@ mod tests {
         // 0^w
         assert!(pow(&CBall::from_i64(0), &c(0.5, 1.0), p).unwrap().is_exact_zero());
         assert!(pow(&CBall::from_i64(0), &c(-0.5, 1.0), p).is_none());
+    }
+
+    #[test]
+    fn fresnel_series_values() {
+        // C(1 + i) = 2.5557937781024390246... (1 + i) (C is odd and C(iz) = i C(z), so both parts agree); S(1) =
+        // 0.4382591473903547660767...; C(3) = 0.6057207892976856295561 (DLMF 7.3, Abramowitz and Stegun table 7.7)
+        let p = 128;
+        let v = fresnel_series(&c(1.0, 1.0), false, p).unwrap();
+        assert!((mid_f64(&v.re) - 2.555793778102439).abs() < 1e-14 && (mid_f64(&v.im) - 2.555793778102439).abs() < 1e-14);
+        let s1 = fresnel_series(&c(1.0, 0.0), true, p).unwrap();
+        assert!((mid_f64(&s1.re) - 0.4382591473903548).abs() < 1e-15);
+        let c3 = fresnel_series(&c(3.0, 0.0), false, p).unwrap();
+        assert!((mid_f64(&c3.re) - 0.6057207892976856).abs() < 1e-15);
+        assert!(fresnel_series(&c(6.5, 0.0), true, p).is_none());
+    }
+
+    fn mid_f64(b: &Ball) -> f64 {
+        mc_arith::num::float::dyadic_to_f64(b.mid.neg, &b.mid.man, b.mid.exp)
     }
 }

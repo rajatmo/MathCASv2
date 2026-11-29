@@ -45,6 +45,7 @@ pub mod instances;
 pub mod integers;
 pub mod natives;
 pub mod optimize;
+mod infinity;
 mod oscillation;
 pub mod output;
 mod par;

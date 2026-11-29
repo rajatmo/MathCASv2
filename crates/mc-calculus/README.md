@@ -12,7 +12,8 @@ the other calculus crates use.
 - `numdiff`: numerical values of derivatives that have no rule.
 - `apart`: partial fractions.
 - `props`: the function-property natives, with the modules `spec`, `table`, `smooth`, `sets`, `shape`, `range`,
-  `period`, `poles`, `inject`, `onto`, `pw`, `interval`, `proof` and `domain_form` beneath it.
+  `period`, `poles`, `inject`, `onto`, `hadamard` (polynomial maps of the plane, forms), `pw`, `interval`, `proof`
+  and `domain_form` beneath it.
 - `optimize`: `minimize`, `maximize`, `min_value`, `max_value`.
 - `common`, `transform_kind`: helpers shared by the calculus crates; integral transforms by name.
 

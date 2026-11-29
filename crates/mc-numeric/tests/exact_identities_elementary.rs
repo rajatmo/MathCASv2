@@ -182,3 +182,16 @@ fn machine_lists() {
         ("log(complex(-1.0, -0.0))", "complex(0.0, -3.141592653589793)"),
     ]);
 }
+
+#[test]
+fn logarithms_of_powers_of_positive_constants() {
+    check(&[
+        ("log(pi^e)", "e*log(pi)"),
+        ("log(e^pi)", "pi"),
+        ("log(pi^2)", "2*log(pi)"),
+        ("log(golden_ratio^(1/2))", "(1/2)*log(golden_ratio)"),
+        // not for a symbolic exponent, nor for an integer base (radicals keep their form)
+        ("log(pi^x)", "log(pi^x)"),
+        ("log(2^pi)", "log(2^pi)"),
+    ]);
+}

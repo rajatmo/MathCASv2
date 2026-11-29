@@ -7,7 +7,8 @@ Equation solving: `solve`, `roots`, `n_solve`, `eliminate`, `groebner_basis`, `r
 - `solve`, `front`, `domain`, `order`, `natives`, `cx`: reading equations, choosing the method, domains and conditions,
   the order in which solutions are listed, argument checking and the bridge from evaluator fuel to a work budget.
 - `univariate`, `linear`, `system`, `modular`, `bounds`: roots of one-variable polynomials (also with parameters),
-  linear systems by fraction-free elimination, polynomial systems by Groebner bases, solving modulo an integer, and
+  linear systems by fraction-free elimination, polynomial systems by Groebner bases (split where a leading
+  coefficient in free unknowns vanishes, so isolated solutions beside a curve are kept), solving modulo an integer, and
   bounds for integer unknowns.
 - `reduce`, `reduce_cx`, `reduce_fn`, `reduce_forms`, `reduce_steps`, `chart`: `reduce` of real and complex conditions,
   conditions on functions of the unknown, step functions and sign charts.

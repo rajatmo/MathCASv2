@@ -10,6 +10,8 @@ numbers, `reduce` in several real variables, exact optimisation and integer prob
 - `project`: projection by McCallum's operator with Brown's improvement, Lazard's operator as the fallback.
 - `vs`: linear virtual substitution, the fast path for variables that occur linearly.
 - `sos`: a sum-of-squares certificate for `for_all` of one polynomial inequality.
+- `infinity`: universal quantifiers refuted by the leading term of a polynomial atom (function form of a
+  decomposition).
 - `output`: solution formulas, cylindrical or by sign conditions.
 - `complex`: quantifier elimination over the complex numbers by Groebner bases.
 - `optimize`, `integers`, `witness`: `minimize` and `maximize`, problems over the integers, existential sentences that

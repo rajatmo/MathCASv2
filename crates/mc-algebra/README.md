@@ -11,7 +11,11 @@ number fields, real algebraic numbers and the functions built on them (`minimal_
 - `kpoly`: polynomials over a number field: modular gcd with a Euclidean fallback, norms, Trager factorisation.
 - `qpoly`: the dense rational polynomials underneath.
 - `realroot`, `countroots`: real roots over real number fields, exact comparison and signs, root counting.
-- `transroot`, `transroots`: roots of analytic functions as exact objects, certified root counts.
+- `transroot`, `transroots`: roots of analytic functions as exact objects, certified root counts (a periodic
+  function on a long range by one period).
+- `transsys`: roots of square systems of analytic equations as exact objects `root([[f1, ..., fn], [z1, ..., zn]],
+  k)`, proved by Krawczyk's operator over complex boxes; every root in a box, and a seeded search for
+  `find_instance`.
 - `minpoly`, `rootsum`, `rootstruct`: minimal polynomials of expressions, sums of a function over the roots of a polynomial.
 - `convert`, `natives`, `cx`: conversion between terms and algebraic numbers, the registered functions, the call context.
 

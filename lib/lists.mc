@@ -991,6 +991,9 @@ rule knapsack_solve(items_, caps_) := ls_knap_result(items, ls_knap_multi(ls_kna
 
 # --- the domain of the primes ---
 
+# element(p, region): the membership of a point of numbers in a disk, ball, rectangle, polygon, ... (region_member)
+fn el_region(r) = not is_atom(r) and member(["disk", "ball", "rectangle", "cuboid", "triangle", "polygon", "simplex", "circle", "sphere", "ellipsoid", "line", "segment"], to_string(head(r)))
+rule element(p_, r_) := region_member(r, p) when is_list(p) and length(p) > 0 and every(p, is_numeric) and el_region(r) and member([true, false], region_member(r, p))
 # element(x, primes): whether the integer x is a prime (false for other numbers, a list element by element); other
 # arguments stay unevaluated
 rule element(x_, primes) := map(t => element(t, primes), x) when is_list(x)

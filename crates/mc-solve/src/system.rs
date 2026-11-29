@@ -44,12 +44,34 @@ pub(crate) fn lex_basis(nums: &[Poly], ring: &Ring<'_>, vars: &[usize], m: &mut 
 
 /// The solutions of the polynomial system `nums = 0` in the variables `vars` (ring indices): each a list of
 /// (variable, value) for the determined variables.
+///
+/// When an unknown below x_k stays free, the extension of x_k holds only where the leading coefficient (in x_k)
+/// of the element used does not vanish; that coefficient involves the free unknowns, so the points where it
+/// vanishes are solved again with it added to the system (the ideal grows strictly: the coefficient of an
+/// element of a reduced basis is not in the ideal) and the isolated solutions found there are kept unless a
+/// solution with free unknowns already contains them. Without this split a line of solutions hid the isolated
+/// points beside it, and which were found depended on the order of the unknowns.
 pub(crate) fn solve_system<'h>(
     env: &Env<'h>,
     nums: &[Poly],
     ring: &Ring<'h>,
     vars: &[usize],
     m: &mut Meter,
+) -> WorkResult<Vec<Vec<(T<'h>, T<'h>)>>> {
+    solve_system_split(env, nums, ring, vars, m, 0)
+}
+
+/// The number of nested splits on leading coefficients (each adds an equation; the ideals grow strictly, so
+/// the bound only guards against an expensive chain).
+const MAX_SPLITS: usize = 8;
+
+fn solve_system_split<'h>(
+    env: &Env<'h>,
+    nums: &[Poly],
+    ring: &Ring<'h>,
+    vars: &[usize],
+    m: &mut Meter,
+    depth: usize,
 ) -> WorkResult<Vec<Vec<(T<'h>, T<'h>)>>> {
     let basis = lex_basis(nums, ring, vars, m)?;
     if basis.len() == 1 && basis[0].degrees().iter().enumerate().all(|(i, &d)| d == 0 || !vars.contains(&i)) {
@@ -68,13 +90,16 @@ pub(crate) fn solve_system<'h>(
     let c = env.conv();
     let xs: Vec<T<'h>> = vars.iter().map(|&v| ring.kernels[v]).collect();
     let mut partials: Vec<Vec<Option<T<'h>>>> = vec![vec![None; n]];
+    // leading coefficients (of the original basis elements) whose vanishing is solved separately
+    let mut splits: Vec<Poly> = vec![];
     for k in (0..n).rev() {
         let mut next = vec![];
         for a in partials {
             m.step(1)?;
             let rules: Vec<(T<'h>, T<'h>)> = (k + 1..n).filter_map(|j| a[j].map(|v| (xs[j], v))).collect();
-            // the specialised elements: (true degree in x_k, polynomial, ring)
-            let mut best: Option<(u32, Poly, Ring<'h>)> = None;
+            let free: Vec<usize> = (k + 1..n).filter(|&j| a[j].is_none()).map(|j| vars[j]).collect();
+            // the specialised elements: (true degree in x_k, polynomial, ring, basis element)
+            let mut best: Option<(u32, Poly, Ring<'h>, &Poly)> = None;
             let mut dead = false;
             for g in &by_var[k] {
                 let t = c.int_poly_term(g, ring, m)?;
@@ -87,7 +112,7 @@ pub(crate) fn solve_system<'h>(
                     break;
                 }
                 if best.as_ref().is_none_or(|b| deg < b.0) {
-                    best = Some((deg, p, r2));
+                    best = Some((deg, p, r2, *g));
                 }
             }
             if dead {
@@ -95,7 +120,16 @@ pub(crate) fn solve_system<'h>(
             }
             match best {
                 None => next.push(a),
-                Some((_, p, r2)) => {
+                Some((_, p, r2, g)) => {
+                    if !free.is_empty() {
+                        // the leading coefficient of g in x_k, before specialisation
+                        if let Some((_, lc)) = g.coeffs_in(vars[k]).into_iter().next() {
+                            let d = lc.degrees();
+                            if free.iter().any(|&v| d[v] > 0) && !splits.contains(&lc) {
+                                splits.push(lc);
+                            }
+                        }
+                    }
                     let kv = r2.var(xs[k]).expect("the variable is in its ring");
                     let roots = poly_roots(env, &p, &r2, kv, m)?.unwrap_or_default();
                     let mut seen: Vec<T<'h>> = vec![];
@@ -113,10 +147,47 @@ pub(crate) fn solve_system<'h>(
         }
         partials = next;
     }
-    Ok(partials
+    let mut sols: Vec<Vec<(T<'h>, T<'h>)>> = partials
         .into_iter()
         .map(|a| (0..n).filter_map(|k| a[k].map(|v| (xs[k], v))).collect())
-        .collect())
+        .collect();
+    if depth < MAX_SPLITS {
+        for lc in splits {
+            let mut more = nums.to_vec();
+            more.push(lc);
+            for s in solve_system_split(env, &more, ring, vars, m, depth + 1)? {
+                let mut known = false;
+                for t in &sols {
+                    if contains(env, t, &s, m)? {
+                        known = true;
+                        break;
+                    }
+                }
+                if !known {
+                    sols.push(s);
+                }
+            }
+        }
+    }
+    Ok(sols)
+}
+
+/// Whether the solution `general` (its free unknowns arbitrary) contains the solution `special`: every unknown
+/// that `general` determines is determined by `special` to the same value once `special`'s values are put in.
+fn contains<'h>(
+    env: &Env<'h>,
+    general: &[(T<'h>, T<'h>)],
+    special: &[(T<'h>, T<'h>)],
+    m: &mut Meter,
+) -> WorkResult<bool> {
+    for &(x, v) in general {
+        let Some(&(_, w)) = special.iter().find(|(y, _)| *y == x) else { return Ok(false) };
+        let v = env.subst(v, special, m)?;
+        if !env.is_zero(env.ar.sub(v, w), m)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// `t` as a polynomial in `x` with its true degree: the numerator of `t` read in its kernels (written back once so

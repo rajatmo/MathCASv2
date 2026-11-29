@@ -4085,10 +4085,102 @@ fn cb_apart_sf(e, x) = {
 fn cb_structural(e) = is_list(e) or some([equal, less, less_equal, greater, greater_equal, unequal, head(cb_p and cb_q), head(cb_p or cb_q), head(not cb_p)], h => head(e) === h)
 rule apart_square_free(e_) := apply(head(e), map(apart_square_free, apply(list, e))) when cb_structural(e)
 rule apart_square_free(e_) := apart_square_free(e, last(cb_vars(e))) when not cb_structural(e) and length(cb_vars(e)) > 0
+# trig: true: the denominators 1 - sin(v)^2, 1 - cos(v)^2 and their negatives are cos(v)^2, sin(v)^2 and their
+# negatives (Pythagoras), so (-1 + sin(v)^2)^-k is (-1)^k sec(v)^(2 k)
+fn tg_pyth(b) = {
+  let vs = unique(map(t => t[1], cases([b], sin(_), inf)))
+  let ws = unique(map(t => t[1], cases([b], cos(_), inf)))
+  let a = select(map(v => if expand(b - 1 + sin(v)^2) === 0 then [1, cos, v] else if expand(b + 1 - sin(v)^2) === 0 then [-1, cos, v] else null, vs), q => not (q === null))
+  let c = select(map(v => if expand(b - 1 + cos(v)^2) === 0 then [1, sin, v] else if expand(b + 1 - cos(v)^2) === 0 then [-1, sin, v] else null, ws), q => not (q === null))
+  let r = join(a, c)
+  if length(r) == 0 then null else r[1]
+}
+fn tg_walk(t) = {
+  if is_atom(t) then t
+  else if head(t) === pow and is_integer(t[2]) and t[2] < 0 and not (tg_pyth(t[1]) === null) then {
+    let q = tg_pyth(t[1])
+    q[1]^(-t[2])*(if q[2] === cos then sec(q[3])^(-2*t[2]) else csc(q[3])^(-2*t[2]))
+  } else apply(head(t), map(tg_walk, apply(list, t)))
+}
+rule apart_square_free(e_, o_) := tg_walk(apart_square_free(e)) when not is_atom(o) and head(o) === options and length(o) == 1 and o[1][1] === trig and o[1][2] === true and free_of(apart_square_free(e), apart_square_free)
 rule apart_square_free(e_) := e when not cb_structural(e) and length(cb_vars(e)) == 0
 rule apart_square_free(e_, x_) := apply(head(e), map(t => apart_square_free(t, x), apply(list, e))) when cb_structural(e)
 rule apart_square_free(e_, x_) := cb_apart_sf(e, x) when not cb_structural(e) and is_symbol(x) and cb_poly(numerator(together(e)), [x]) and cb_poly(denominator(together(e)), [x])
 rule apart_square_free(e_, x_) := e when not cb_structural(e) and is_symbol(x) and free_of(e, x)
+
+# apart_square_free(e, modulus: p), (e, x, modulus: p): the same decomposition over the prime field F_p (p prime):
+# the rational function reduced mod p and cancelled, the denominator made monic and split into square-free factors
+# f^k over F_p, the numerators from the extended gcd mod p (von zur Gathen and Gerhard, Modern Computer Algebra, 5.3),
+# every coefficient a residue 0 .. p - 1
+fn cb_sfm_adic(r, d, e, x, p) = {
+  if e == 0 then 0 else {
+    let qr = polynomial_quotient_remainder(r, d, x, modulus: p)
+    qr[2]/d^e + cb_sfm_adic(qr[1], d, e - 1, x, p)
+  }
+}
+# a factor f^e with p dividing e is kept as the polynomial f^p = f(x^p) (mod p) to the power e/p: the square-free
+# decomposition by gcds with the derivative, which vanishes there
+fn cb_pth(q, p) = if mod(q[2], p) == 0 then cb_pth([md_red(expand(q[1]^p), p), q[2]/p], p) else q
+fn cb_apart_sf_mod(e, x, p) = {
+  let t = together(e)
+  let n0 = md_red(numerator(t), p)
+  let d0 = md_red(denominator(t), p)
+  let g = polynomial_gcd(n0, d0, modulus: p)
+  let n1 = if g === 1 then n0 else polynomial_quotient(n0, g, x, modulus: p)
+  let d1 = if g === 1 then d0 else polynomial_quotient(d0, g, x, modulus: p)
+  let c = power_mod(md_lc(d1), -1, p)
+  let nm = md_red(n1*c, p)
+  let dm = md_red(d1*c, p)
+  let qr = polynomial_quotient_remainder(nm, dm, x, modulus: p)
+  let fs = map(q => cb_pth(q, p), select(rest(factor_square_free_list(dm, modulus: p)), q => not free_of(q[1], x)))
+  let parts = map(q => {
+    let fi = md_red(expand(q[1]^q[2]), p)
+    let others = md_red(expand(product(map(w => w[1]^w[2], select(fs, w => not (w === q))))), p)
+    let s = polynomial_extended_gcd(others, fi, x, modulus: p)[2][1]
+    let ri = polynomial_remainder(md_red(expand(qr[2]*s), p), fi, x, modulus: p)
+    cb_sfm_adic(ri, q[1], q[2], x, p)
+  }, fs)
+  qr[1] + cb_total(parts)
+}
+fn cb_sfm_ok(e, x, o) = md_only(o) and is_prime(md_m(o)) and is_symbol(x) and md_rats(e, md_m(o)) and cb_poly(numerator(together(e)), [x]) and cb_poly(denominator(together(e)), [x])
+rule apart_square_free(e_, x_, o_) := cb_apart_sf_mod(e, x, md_m(o)) when cb_sfm_ok(e, x, o)
+rule apart_square_free(e_, o_) := cb_apart_sf_mod(e, last(cb_vars(e)), md_m(o)) when md_only(o) and length(cb_vars(e)) > 0 and cb_sfm_ok(e, last(cb_vars(e)), o)
+
+# apart in a kernel of x: when every x of e sits in powers c^x of the powers of one integer a (2^x, 4^x), or in
+# rational powers x^(p/q) of x, the kernel becomes the symbol ap_u (a^x = ap_u, x^(1/q) = ap_u), apart is taken in
+# ap_u and the kernel is put back
+fn ap_log(b, a) = {
+  var k = 0
+  var t = 1
+  while t < b and k < 64 {
+    t = t*a
+    k = k + 1
+  }
+  if t == b then k else 0
+}
+fn ap_kernel_form(e, x) = {
+  let ps = unique(cases([e], pow(_, _), inf))
+  let ex = select(ps, p => is_integer(p[1]) and p[1] > 1 and p[2] === x)
+  let rt = select(ps, p => p[1] === x and is_rational(p[2]) and not is_integer(p[2]))
+  if length(ex) > 0 and length(rt) == 0 then {
+    let a = min(map(first, ex))
+    if every(ex, p => ap_log(p[1], a) > 0) then {
+      let e2 = fold((t, p) => rewrite(t, p -> ap_u^ap_log(p[1], a)), e, ex)
+      if free_of(e2, x) then [e2, a^x] else null
+    } else null
+  } else if length(rt) > 0 and length(ex) == 0 then {
+    let q = apply(lcm, map(p => denominator(p[2]), rt))
+    let e2 = fold((t, p) => rewrite(t, p -> ap_u^(p[2]*q)), e, rt)
+    let e3 = if free_of(e2, x) then e2 else rewrite(e2, x -> ap_u^q)
+    if free_of(e3, x) then [e3, x^(1/q)] else null
+  } else null
+}
+rule apart(e_, x_) := { let f = ap_kernel_form(e, x); let r = apart(f[1], ap_u); rewrite(r, ap_u -> f[2]) } when is_symbol(x) and not free_of(e, x) and not (ap_kernel_form(e, x) === null) and free_of(apart(ap_kernel_form(e, x)[1], ap_u), apart)
+fn ap_sym(e) = {
+  let cs = unique(select(flatten(map(p => [p[1], p[2]], cases([e], pow(_, _), inf)), 1), is_symbol))
+  if length(cs) == 1 then cs[1] else null
+}
+rule apart(e_) := apart(e, ap_sym(e)) when not (ap_sym(e) === null) and not (ap_kernel_form(e, ap_sym(e)) === null)
 
 # partial_fraction_elements(r, x): the parts of the partial fraction decomposition of the rational function r as an
 # association: "Decomposition", "PolynomialPart", "FractionalPart", "PolynomialCoefficients" (constant term first),

@@ -44,7 +44,7 @@ use std::sync::Arc;
 
 /// Set once a root object of an analytic function has been made in this process: `n` and the comparisons look for
 /// such objects only after that.
-static MADE: AtomicBool = AtomicBool::new(false);
+pub(crate) static MADE: AtomicBool = AtomicBool::new(false);
 
 /// Whether a root object of an analytic function was ever made (a cheap test before scanning terms for one).
 pub fn any_made() -> bool {
@@ -78,7 +78,7 @@ pub(crate) fn f64_float(v: f64) -> Option<Float> {
 }
 
 /// The nearest machine real of a dyadic number.
-fn float_f64(x: &Float) -> f64 {
+pub(crate) fn float_f64(x: &Float) -> f64 {
     mc_arith::num::float::dyadic_to_f64(x.neg, &x.man, x.exp)
 }
 
@@ -95,7 +95,7 @@ fn real_point(r: &Real, p: u64) -> Option<Float> {
 }
 
 /// The point of a number as a complex ball with exact parts.
-fn num_point(z: &Num, p: u64) -> Option<CBall> {
+pub(crate) fn num_point(z: &Num, p: u64) -> Option<CBall> {
     match z {
         Num::Real(r) => Some(CBall::real(Ball::exact(real_point(r, p)?))),
         Num::Complex(a, b) => Some(CBall::new(Ball::exact(real_point(a, p)?), Ball::exact(real_point(b, p)?))),
@@ -388,7 +388,7 @@ fn rect_at(fns: &Fns, [x0, x1, y0, y1]: [&Float; 4], w: Prec, depth: u32, m: &mu
 
 /// Runs a numeric search with the evaluator's fuel and interrupt; `Ok(None)` when it stops for want of memory or
 /// on the arithmetic's own stop.
-fn metered<'h, R>(cx: &mut NativeCx<'_, '_, 'h>, stop: &Arc<AtomicBool>, f: impl FnOnce(&mut Meter) -> WorkResult<Option<R>>) -> Res<Option<R>> {
+pub(crate) fn metered<'h, R>(cx: &mut NativeCx<'_, '_, 'h>, stop: &Arc<AtomicBool>, f: impl FnOnce(&mut Meter) -> WorkResult<Option<R>>) -> Res<Option<R>> {
     let _scope = StopScope::enter(Some(stop));
     let mut tick = Tick { cx, stop, abort: None };
     let r = {
@@ -1015,6 +1015,11 @@ fn objects<'h>(h: &'h Heap, t: T<'h>) -> Vec<T<'h>> {
                 out.push(u);
                 continue;
             }
+            // a coordinate of the root of a system
+            if crate::transsys::is_object(h, u) {
+                out.push(u);
+                continue;
+            }
             stack.extend_from_slice(args);
         }
     }
@@ -1057,6 +1062,15 @@ pub fn numeric_objects<'h>(cx: &mut NativeCx<'_, '_, 'h>, stop: &Arc<AtomicBool>
             None => 64,
             Some(d) => mc_numeric::numeval::first_precision(d) + 16,
         };
+        if crate::transsys::is_object(h, o) {
+            let Some((z, real)) = crate::transsys::object_value(cx, stop, o, bits)? else { return Ok(None) };
+            let v = match digits {
+                None => crate::transsys::machine_value(h, &z, real),
+                Some(_) => mc_numeric::numeval::cball_term(&ar, z, bits),
+            };
+            rules.push((o, v));
+            continue;
+        }
         let Some((z, real)) = object_value(cx, stop, args[0], bits)? else { return Ok(None) };
         let v = match digits {
             None => machine_point(&ar, &z, real),
@@ -1393,6 +1407,76 @@ pub fn solve_region<'h>(cx: &mut NativeCx<'_, '_, 'h>, stop: &Arc<AtomicBool>, a
             }
         }
     }))
+}
+
+/// `find_instance(f == g, x)` and `find_instance(f == g, x, k)` of one analytic equation (not a polynomial) over the
+/// complex numbers: Newton's iteration from 0 and from 8 points on each of the circles of radius 1/2, 1, 2, 4, 8 in
+/// turn, each point reached proved by Krawczyk's test (roots are distinct when their proved boxes are disjoint),
+/// until k roots are found; they are given as root objects in the order found. `None` when the call is not of this
+/// kind or fewer than k roots are proved.
+pub fn find_in_plane<'h>(cx: &mut NativeCx<'_, '_, 'h>, stop: &Arc<AtomicBool>, args: &[T<'h>]) -> Res<Option<T<'h>>> {
+    let h = cx.heap();
+    let (eq, xs, want) = match args {
+        [e, x] => (*e, *x, 1usize),
+        [e, x, k] => match h.view(*k) {
+            View::Int(k @ 1..=100) => (*e, *x, k as usize),
+            _ => return Ok(None),
+        },
+        _ => return Ok(None),
+    };
+    let x = match cx.as_list(xs) {
+        Some(&[x]) => x,
+        Some(_) => return Ok(None),
+        None => xs,
+    };
+    if !matches!(h.view(x), View::Sym(_)) {
+        return Ok(None);
+    }
+    let Some(&[l, r]) = args_of(h, eq, "equal") else { return Ok(None) };
+    let ar = Arith::new(h);
+    let f = cx.eval(h.call(h.sym("add"), &[l, h.call(h.sym("mul"), &[h.int(-1), r])]))?;
+    if !transcendental(h, &ar, f, x) || has_other_symbols(h, f, x) {
+        return Ok(None);
+    }
+    let df = derivative(cx, f, x)?;
+    let Some(fns) = graphs(h, &ar, &[f, df], x, None) else { return Ok(None) };
+    // the seeds: 0, then 8 points on each ring of radius 1/2, 1, 2, 4, 8
+    let mut seeds = vec![(0.0f64, 0.0f64)];
+    for r in [0.5f64, 1.0, 2.0, 4.0, 8.0] {
+        for k in 0..8 {
+            let t = std::f64::consts::PI * (2.0 * k as f64 + 0.25) / 8.0;
+            seeds.push((r * t.cos(), r * t.sin()));
+        }
+    }
+    let found = metered(cx, stop, |m| {
+        let mut out: Vec<(CBall, bool)> = vec![];
+        for &(a, b) in &seeds {
+            if out.len() >= want {
+                break;
+            }
+            let (Some(a), Some(b)) = (f64_float(a), f64_float(b)) else { continue };
+            let start = CBall::new(Ball::exact(a), Ball::exact(b));
+            // a seed whose iteration does not settle at the first precision is dropped (no retries)
+            let real = real_function(&fns, &start, 64);
+            let Some(z) = isolate(&fns, &start, real, 64, m)? else { continue };
+            let meets = |u: &CBall| {
+                let m1 = |p: &Ball, q: &Ball| p.ends().0.cmp_exact(&q.ends().1) != Ordering::Greater && q.ends().0.cmp_exact(&p.ends().1) != Ordering::Greater;
+                m1(&u.re, &z.re) && m1(&u.im, &z.im)
+            };
+            if out.iter().any(|(u, _)| meets(u)) {
+                continue;
+            }
+            out.push((z, real));
+        }
+        Ok(Some(out))
+    })?;
+    let Some(found) = found.filter(|v| v.len() >= want) else { return Ok(None) };
+    let mut items = vec![];
+    for (z, real) in &found {
+        let Some(o) = make_object(cx, stop, f, x, z, *real)? else { return Ok(None) };
+        items.push(h.call(h.sym(names::LIST), &[h.call(h.sym(names::RULE), &[x, o])]));
+    }
+    Ok(Some(h.call(h.sym(names::LIST), &items)))
 }
 
 /// Does `t` hold a symbol other than `x` and the numeric constants?

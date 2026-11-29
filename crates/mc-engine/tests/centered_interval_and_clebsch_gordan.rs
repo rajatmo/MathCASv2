@@ -68,6 +68,6 @@ fn clebsch_gordan_of_symbols_is_its_three_j_form() {
         );
         assert_eq!(ev(&mut e, &t), "0", "{t}");
     }
-    // a numeric argument keeps the call
-    assert_eq!(ev(&mut e, "clebsch_gordan([5, 0], [4, m], [1, 0])"), "clebsch_gordan([5, 0], [4, m], [1, 0])");
+    // numeric momenta with one symbolic magnetic number: the selection rule fixes it
+    assert_eq!(ev(&mut e, "clebsch_gordan([5, 0], [4, m], [1, 0])"), "piecewise([[(1/33)*165^(1/2), m == 0]], 0)");
 }

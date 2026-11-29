@@ -14,7 +14,7 @@
 //!   tried again with a factor of a product at a time and with an unknown that one equation determines uniquely
 //!   substituted (`solve_eliminating`), then without multipliers (the minors of the gradients). A family with an
 //!   integer parameter `c(1)` is enumerated between the bounds of a coordinate (`family`). A solution with unknowns
-//!   left free (a curve of critical points, where `solve` may also leave out isolated ones) gives a candidate, and
+//!   left free (a curve of critical points, sampled at one point only) gives a candidate, and
 //!   the face its critical values (`eliminate`, then `find_instance` for each value below the best,
 //!   `critical_values`, for polynomial systems with algebraic coefficients); a small exact algebraic problem goes
 //!   to the cylindrical decomposition after this native instead. Otherwise there is no answer, and a problem that
@@ -831,6 +831,9 @@ fn minimize_n<'h>(
     let grad_g = c.ev("d", &[g, c.list(vars)])?;
     let Some(grad_g) = c.cx.as_list(grad_g).map(|v| v.to_vec()).filter(|v| v.len() == n) else { return Ok(None) };
     let mut best: Best<'h> = None;
+    // the least value on the closures of the faces with a strict constraint active: no point of such a face is
+    // feasible, but values there below the best mean the infimum is not attained (or not at the best point)
+    let mut closure: Best<'h> = None;
     // a face left open: no answer, after the other faces (`Some(reason)` for a failure, `None` for the
     // cylindrical decomposition); the remaining faces and the far points are still gone through, which keeps the
     // work of a parametric problem (`(x - a)^2 + (y - b)^2` before a plot samples it) as it was
@@ -845,10 +848,14 @@ fn minimize_n<'h>(
             c.cx.tick(1)?;
             let chosen = ineqs.iter().enumerate().filter(|(j, _)| mask >> j & 1 == 1).map(|(_, &i)| i);
             let active: Vec<usize> = eqs.iter().copied().chain(chosen).collect();
-            // a strict inequality is never active at an attained minimum
-            if active.iter().any(|&i| cons[i].1 == Rel::Lt) || active.len() > n {
+            if active.len() > n {
                 continue;
             }
+            // a strict inequality is never active at an attained minimum, but the closure of its face is examined
+            // (with the strict constraints made non-strict) for values below the best
+            let strict = active.iter().any(|&i| cons[i].1 == Rel::Lt);
+            let closed: Vec<(T<'h>, Rel)> = cons.iter().map(|&(e, r)| (e, if r == Rel::Lt { Rel::Le } else { r })).collect();
+            let face: &[(T<'h>, Rel)] = if strict { &closed } else { cons };
             let mut system: Vec<T<'h>> = vec![];
             let mut unknowns: Vec<T<'h>> = vars.to_vec();
             if active.len() < n {
@@ -874,7 +881,8 @@ fn minimize_n<'h>(
             }
             // a face whose critical points are not all known can hold the minimum: no answer (a smaller value
             // found elsewhere would not be proved the minimum)
-            let mut judged = judge(c, g, vars, cons, &system, &unknowns, &mut best)?;
+            let target = if strict { &mut closure } else { &mut best };
+            let mut judged = judge(c, g, vars, face, &system, &unknowns, target)?;
             // without multipliers: the gradients of g and of the active constraints dependent, every minor of
             // order k + 1 zero (a superset of the critical points: the singular points of the face too)
             if !judged && !active.is_empty() && active.len() < n {
@@ -895,13 +903,23 @@ fn minimize_n<'h>(
                 for &i in &active {
                     minors.push(b.call("equal", &[cons[i].0, b.zero()]));
                 }
-                judged = judge(c, g, vars, cons, &minors, vars, &mut best)?;
+                let target = if strict { &mut closure } else { &mut best };
+                judged = judge(c, g, vars, face, &minors, vars, target)?;
             }
-            // a small exact algebraic problem without a candidate yet: the cylindrical decomposition after this
-            // native proves it (and gives its own sample point)
+            if strict {
+                // a closure not judged: whether the infimum lies there is not known, so no answer here (the
+                // decomposition after this native decides)
+                if !judged {
+                    open.get_or_insert(None);
+                }
+                continue;
+            }
+            // a small exact algebraic problem with a face not judged, without a candidate yet or without constraints
+            // (a curve of critical points of the whole plane): the cylindrical decomposition after this native proves
+            // it (and gives its own sample point)
             let exact = |e: T<'h>| algebraic(b, e, vars) && !has_machine(h, e);
             let region = || cond.is_some_and(|k| find_call_of(h, k, h.sym("element")).is_some());
-            if !judged && best.is_none() && n <= 3 && !region() && exact(g) && cons.iter().all(|&(e, _)| exact(e)) {
+            if !judged && (best.is_none() || cons.is_empty()) && n <= 3 && !region() && exact(g) && cons.iter().all(|&(e, _)| exact(e)) {
                 open.get_or_insert(None);
                 continue;
             }
@@ -938,6 +956,12 @@ fn minimize_n<'h>(
     if let Some(why) = open {
         *unproved = why;
         return Ok(None);
+    }
+    // a value on the closure of a strict face below every attained candidate: the infimum is not attained
+    if let Some(cl) = closure.as_ref() {
+        if best.as_ref().is_none_or(|bst| cl.0 < bst.0 - 1e-9 * (1.0 + bst.0.abs())) {
+            return Ok(None);
+        }
     }
     if let Some((f3, f6)) = far {
         let below = best.as_ref().is_none_or(|bst| f6 < bst.0 - 1e-9 * (1.0 + bst.0.abs()));
@@ -1552,9 +1576,9 @@ fn critical_values<'h>(
 
 /// Take the solution `rules` as a candidate when it is a real feasible point smaller than the best so far. `false`
 /// when the solution cannot be judged: a coordinate that is not a number (an unknown left free, an integer
-/// parameter `c(k)` of a periodic family). A solution set with free unknowns is not trusted to be complete either
-/// (`solve` of a system with a curve of solutions can leave out isolated ones: `solve([x*(x - 1) == 0, x*y == 0],
-/// [x, y])` gives `x == 0` only), so the minimum is then not proved.
+/// parameter `c(k)` of a periodic family). A solution with free unknowns (a curve of critical points) is sampled
+/// at one point only, while its real part may have several components with different values (`y -> 1/z` has two
+/// and no point at `z = 0`), so the minimum is then not proved here and the face goes to its critical values.
 fn consider<'h>(
     c: &mut C<'_, '_, '_, '_, 'h>,
     g: T<'h>,
@@ -1805,8 +1829,23 @@ fn find_instance<'h>(c: &mut C<'_, '_, '_, '_, 'h>, cond: T<'h>, vars: &[T<'h>],
         }
         let Some((ends, points)) = pieces(c, cond, *x)? else {
             let r = c.ev("reduce", &[cond, *x, h.sym_term(h.sym("reals"))])?;
+            // no real point: no point at all only when an order relation makes x real (exp(x) == -1 has the
+            // complex points i pi (2 c + 1), and its instance comes from the complex methods)
             if c.cx.is_false(r) {
-                return Ok(Some(c.list(&[])));
+                let ordered = ["less", "less_equal", "greater", "greater_equal"].iter().any(|n| find_call_of(h, cond, h.sym(n)).is_some());
+                if ordered {
+                    return Ok(Some(c.list(&[])));
+                }
+                // equations alone: a complex solution of solve (one without a generated parameter), [] when solve
+                // proves there is none
+                let s = c.ev("solve", &[cond, *x])?;
+                let Some(items) = c.cx.as_list(s).map(|v| v.to_vec()) else { return Ok(None) };
+                if items.is_empty() {
+                    return Ok(Some(c.list(&[])));
+                }
+                let gen = h.sym("c");
+                let first = items.into_iter().find(|&r| c.cx.as_list(r).is_some() && find_call_of(h, r, gen).is_none() && find_call_of(h, r, h.sym("conditional_expression")).is_none());
+                return Ok(first.map(|r| c.list(&[r])));
             }
             return family_points(c, cond, *x, 1);
         };

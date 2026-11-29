@@ -1198,10 +1198,12 @@ fn element<'h>(cx: &mut NativeCx<'_, '_, 'h>, s: &Syms, args: &[T<'h>]) -> Res<O
 /// `minimal_polynomial(a, x)` and `minimal_polynomial(a, x, k)` for an element a.
 fn minpoly<'h>(cx: &mut NativeCx<'_, '_, 'h>, s: &Syms, args: &[T<'h>]) -> Res<Option<Reply<'h>>> {
     let h = cx.heap();
-    let (a, x, k) = match args {
-        [a, x] => (*a, *x, 1usize),
+    // the one-argument form is a pure function of the slot
+    let (a, x, k, pure) = match args {
+        [a] => (*a, sym(h, "&1"), 1usize, true),
+        [a, x] => (*a, *x, 1usize, false),
         [a, x, k] => match h.view(*k) {
-            View::Int(k) if k >= 1 => (*a, *x, k as usize),
+            View::Int(k) if k >= 1 => (*a, *x, k as usize, false),
             _ => return Ok(None),
         },
         _ => return Ok(None),
@@ -1210,7 +1212,12 @@ fn minpoly<'h>(cx: &mut NativeCx<'_, '_, 'h>, s: &Syms, args: &[T<'h>]) -> Res<O
         return Ok(None);
     }
     let Some(e) = elem_of(h, s, a, cx)? else { return Ok(None) };
-    Ok(minimal_polynomial_term(cx, s, &e, x, k)?.map(Reply::Again))
+    let Some(body) = minimal_polynomial_term(cx, s, &e, x, k)? else { return Ok(None) };
+    if pure {
+        let params = h.call(h.sym(names::LIST), &[x]);
+        return Ok(Some(Reply::Again(h.call(h.sym("fn"), &[params, body]))));
+    }
+    Ok(Some(Reply::Again(body)))
 }
 
 /// The factorisation over F_q: over the prime field by `mc-poly`'s mod-p code, else by `fqpoly`.

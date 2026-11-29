@@ -236,6 +236,14 @@ impl Native for CadNative {
                     // the function object of the set is not built; a set that is everything or empty is the constant
                     // formula: two sentences, each within a bound on the cells
                     Some("Function") => {
+                        // universal quantifiers refuted at infinity: the simpler formula (a constant when nothing is
+                        // left)
+                        if let Some(c2) = crate::infinity::refute(cx, &fr, c)? {
+                            let c2 = cx.eval(c2)?;
+                            if cx.is_true(c2) || cx.is_false(c2) {
+                                return Ok(Reply::Done(c2));
+                            }
+                        }
                         let lim = Limits { max_cells: FUNCTION_CELLS, fuel: Some(FUNCTION_FUEL), ..Limits::default() };
                         let xs = cx.list(&vs);
                         for (q, b) in [("for_all", true), ("exists", false)] {

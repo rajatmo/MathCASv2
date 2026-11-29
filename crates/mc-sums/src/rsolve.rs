@@ -972,10 +972,52 @@ fn hyper_basis<'h>(sx: &mut Sx<'_, '_, '_, 'h>, ps: &[T<'h>], n: T<'h>, order: u
         coefs.push(w!(sx, r.num.mul(&q, m)));
     }
     let sols = some!(sumfn::solve_recurrence(sx, &coefs, nvar, &ring, n, m)?);
+    if sols.len() == 1 && order == 2 {
+        // one hypergeometric solution of a second-order recurrence: the other by reduction of order
+        let Some(second) = reduction_of_order(sx, ps, sols[0], n)? else { return Ok(None) };
+        return Ok(Some(vec![sols[0], second]));
+    }
     if sols.len() < order {
         return Ok(None);
     }
     Ok(Some(sols[..order].to_vec()))
+}
+
+/// d'Alembert's reduction of order for `p0 y(n) + p1 y(n + 1) + p2 y(n + 2) = 0` with a known solution h: with
+/// y = h z and w(n) = z(n + 1) - z(n), the recurrence becomes p2(n) h(n + 2) w(n + 1) = p0(n) h(n) w(n) (h solves
+/// it, so the terms in z(n + 1) cancel), a first-order recurrence with the rational ratio
+/// r(n) = p0(n) h(n) / (p2(n) h(n + 2)); then w(n) = prod_{k=1}^{n-1} r(k), z(n) = sum_{j=1}^{n-1} w(j), and the
+/// second solution is h(n) z(n) (Petkovsek, Wilf and Zeilberger, *A = B*, 1996, section 8.3; the caller checks the
+/// basis by substitution). `None` when r is not rational or the product or sum has no closed form.
+fn reduction_of_order<'h>(sx: &mut Sx<'_, '_, '_, 'h>, ps: &[T<'h>], h0: T<'h>, n: T<'h>) -> Res<Option<T<'h>>> {
+    let n2 = sx.plus(n, 2)?;
+    let h2 = sx.subst(h0, n, n2)?;
+    let q = sx.div(h0, h2)?;
+    let q = sx.ev("function_expand", &[q])?;
+    let q = sx.ev("simplify", &[q])?;
+    let r = sx.mul(&[ps[0], q])?;
+    let r = sx.div(r, ps[2])?;
+    let r = sx.ev("simplify", &[r])?;
+    if !crate::hyper::rational_in(sx, r, n)? {
+        return Ok(None);
+    }
+    let kk = sx.sym("rsolve$k");
+    let rk = sx.subst(r, n, kk)?;
+    let jj = sx.sym("rsolve$j");
+    let jm1 = sx.plus(jj, -1)?;
+    let spec = sx.list(&[kk, sx.int(1), jm1]);
+    let w = sx.ev("product", &[rk, spec])?;
+    if sx.contains_any(w, &["product"]) || sx.bad(w) {
+        return Ok(None);
+    }
+    let nm1 = sx.plus(n, -1)?;
+    let spec = sx.list(&[jj, sx.int(1), nm1]);
+    let z = sx.ev("sum", &[w, spec])?;
+    if sx.contains_any(z, &["sum"]) || sx.bad(z) {
+        return Ok(None);
+    }
+    let y = sx.mul(&[h0, z])?;
+    Ok(Some(sumfn::tidy(sx, y)?))
 }
 
 /// A particular solution of `sum_i p_i(n) y(n + i) = f(n)`: `f` split into terms `b^n P(n)` with `P` rational, each
@@ -989,6 +1031,9 @@ fn particular<'h>(sx: &mut Sx<'_, '_, '_, 'h>, ps: &[T<'h>], f: T<'h>, n: T<'h>,
     // group by the base b
     let mut groups: Vec<(T<'h>, Vec<T<'h>>)> = vec![];
     for t in parts {
+        // c^(a n) with integers c, a as (c^a)^n (2^(3 n) is the term 8^n; the quotient 2^(3 n)/8^n is not
+        // simplified to 1)
+        let t = integer_base_powers(sx, t, n)?;
         let r = some!(crate::hyper::ratio(sx, t, n)?);
         let r = sx.ev("simplify", &[r])?;
         let ring = w!(sx, sx.ring(&[r], &[n], m));
@@ -1102,3 +1147,24 @@ fn check<'h>(sx: &mut Sx<'_, '_, '_, 'h>, ps: &[T<'h>], f: T<'h>, s: T<'h>, n: T
     }
     Ok(agreed >= 2)
 }
+
+/// `t` with every power `c^(a n)` (c and a integers) written `(c^a)^n`.
+fn integer_base_powers<'h>(sx: &mut Sx<'_, '_, '_, 'h>, t: T<'h>, n: T<'h>) -> Res<T<'h>> {
+    let h = sx.h();
+    let pow = sx.sym(names::POW);
+    let mul = sx.sym(names::MUL);
+    let r = mc_numfn::replace(h, t, &mut |u| {
+        let View::App { head, args: &[c, e] } = h.view(u) else { return None };
+        if head != pow || !matches!(h.view(c), View::Int(_)) {
+            return None;
+        }
+        let View::App { head: mh, args: &[a, x] } = h.view(e) else { return None };
+        let View::Int(k) = h.view(a) else { return None };
+        if mh != mul || x != n || !(2..=64).contains(&k) {
+            return None;
+        }
+        Some(h.app(pow, &[h.app(pow, &[c, a]), n]))
+    });
+    sx.eval(r)
+}
+

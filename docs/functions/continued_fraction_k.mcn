@@ -35,6 +35,17 @@ continued_fraction_k(1, [n, 1, inf])
 #% output
 #= (1/2)*(-1 + 5^(1/2))
 
+#% subsection
+# Scope
+
+#% text
+# `generate_conditions: true` gives the limit of a periodic fraction with the condition under which it converges:
+
+#% cell
+continued_fraction_k(a, [n, 1, inf], generate_conditions: true)
+#% output
+#= conditional_expression(2/(a + (4 + a^2)^(1/2)), abs(a - (4 + a^2)^(1/2)) - abs(a + (4 + a^2)^(1/2)) < 0)
+
 #% section
 # See also
 

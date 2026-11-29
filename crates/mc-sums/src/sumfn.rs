@@ -404,6 +404,9 @@ pub fn harmonic_parts<'h>(sx: &mut Sx<'_, '_, '_, 'h>, f: T<'h>, k: T<'h>, lo: T
 
 /// One hypergeometric term summed over a finite symbolic range.
 fn finite_term<'h>(sx: &mut Sx<'_, '_, '_, 'h>, f: T<'h>, k: T<'h>, lo: T<'h>, hi: T<'h>, m: &mut Meter) -> Res<Option<T<'h>>> {
+    if let Some(s) = digamma_finite(sx, f, k, lo, hi)? {
+        return Ok(Some(s));
+    }
     // Gosper
     if let Some(rr) = antidifference(sx, f, k, &[lo, hi], m)? {
         if let Some(s) = gosper_definite(sx, f, rr, k, lo, hi)? {
@@ -438,6 +441,37 @@ fn finite_term<'h>(sx: &mut Sx<'_, '_, '_, 'h>, f: T<'h>, k: T<'h>, lo: T<'h>, h
     }
     // nested harmonic sums
     crate::nested::harmonic_sum(sx, f, k, lo, hi)
+}
+
+/// `sum_{k=lo}^{hi} c digamma(k + b)` (c and b free of k): with F(x) = (x - 1) digamma(x), F(x + 1) - F(x) =
+/// x digamma(x + 1) - (x - 1) digamma(x) = digamma(x) + 1 (digamma(x + 1) = digamma(x) + 1/x), so the sum is
+/// `c ((hi + b) digamma(hi + b + 1) - (lo + b - 1) digamma(lo + b) - (hi - lo + 1))`.
+fn digamma_finite<'h>(sx: &mut Sx<'_, '_, '_, 'h>, f: T<'h>, k: T<'h>, lo: T<'h>, hi: T<'h>) -> Res<Option<T<'h>>> {
+    let fs: Vec<T<'h>> = match sx.args_of(f, names::MUL) {
+        Some(a) => a.to_vec(),
+        None => vec![f],
+    };
+    let (with_k, rest): (Vec<T<'h>>, Vec<T<'h>>) = fs.into_iter().partition(|&t| !sx.free(t, k));
+    let [dg] = with_k.as_slice() else { return Ok(None) };
+    let Some(&[u]) = sx.args_of(*dg, "digamma") else { return Ok(None) };
+    let b = sx.sub(u, k)?;
+    if !sx.free(b, k) {
+        return Ok(None);
+    }
+    let c = sx.mul(&rest)?;
+    let hb = sx.add(&[hi, b])?;
+    let hb1 = sx.plus(hb, 1)?;
+    let lb = sx.add(&[lo, b])?;
+    let lb1 = sx.plus(lb, -1)?;
+    let t1 = sx.ev("digamma", &[hb1])?;
+    let t1 = sx.mul(&[hb, t1])?;
+    let t2 = sx.ev("digamma", &[lb])?;
+    let t2 = sx.mul(&[lb1, t2])?;
+    let n = sx.sub(hi, lo)?;
+    let n = sx.plus(n, 1)?;
+    let d = sx.sub(t1, t2)?;
+    let d = sx.sub(d, n)?;
+    Ok(Some(sx.mul(&[c, d])?))
 }
 
 /// `sum_{k=lo}^{hi} c (k + a)^s` for c and s free of k, s not an integer and `lo + a` a positive integer j: the
@@ -578,7 +612,7 @@ type Fractions<'h> = (T<'h>, Vec<(T<'h>, T<'h>, i64)>);
 /// `sum_{k=lo}^{hi} f(k)` for a rational `f`: `1/(k - r)^j` sums to harmonic numbers when `lo - r` is a positive
 /// integer, else to `digamma` (j = 1) and Hurwitz `zeta` (j > 1) differences; the polynomial part through `sum`.
 fn rational_finite<'h>(sx: &mut Sx<'_, '_, '_, 'h>, f: T<'h>, k: T<'h>, lo: T<'h>, hi: T<'h>, m: &mut Meter) -> Res<Option<T<'h>>> {
-    let (pp, fr) = some!(partial_fractions(sx, f, k, m)?);
+    let Some((pp, fr)) = partial_fractions(sx, f, k, m)? else { return root_sum_fractions(sx, f, k, lo, Some(hi), m) };
     let mut out = vec![];
     if pp != sx.int(0) {
         let spec = sx.list(&[k, lo, hi]);
@@ -685,7 +719,7 @@ fn infinite<'h>(sx: &mut Sx<'_, '_, '_, 'h>, f: T<'h>, k: T<'h>, lo: T<'h>, m: &
 /// `sum_{k=lo}^inf f(k)` for a rational `f`: Hurwitz `zeta(j, lo - r)` for `j > 1`, `-digamma(lo - r)` for simple
 /// poles whose coefficients add up to zero; an even `f` summed from 0 or 1 through the bilateral sum.
 fn rational_infinite<'h>(sx: &mut Sx<'_, '_, '_, 'h>, f: T<'h>, k: T<'h>, lo: T<'h>, m: &mut Meter) -> Res<Option<T<'h>>> {
-    let (pp, fr) = some!(partial_fractions(sx, f, k, m)?);
+    let Some((pp, fr)) = partial_fractions(sx, f, k, m)? else { return root_sum_fractions(sx, f, k, lo, None, m) };
     if pp != sx.int(0) {
         return Ok(None);
     }
@@ -734,6 +768,52 @@ fn rational_infinite<'h>(sx: &mut Sx<'_, '_, '_, 'h>, f: T<'h>, k: T<'h>, lo: T<
     }
     let s = sx.add(&out)?;
     Ok(Some(tidy(sx, s)?))
+}
+
+/// `sum_{k=lo}^{hi} P(k)/Q(k)` (or to infinity) for numeric P, Q with deg P < deg Q and Q irreducible of degree at
+/// least 3 (its roots have no radical form worth writing): over the roots r of Q,
+/// `P/Q = sum_r P(r)/(Q'(r) (k - r))` (Q squarefree), and `sum_{k=lo}^{hi} 1/(k - r) = digamma(hi + 1 - r) -
+/// digamma(lo - r)`, so the sum is `root_sum(Q, r => P(r)/Q'(r) (digamma(hi + 1 - r) - digamma(lo - r)))`; to
+/// infinity (deg Q >= deg P + 2, the residues add up to zero) `root_sum(Q, r => -P(r)/Q'(r) digamma(lo - r))`.
+/// No root is an integer (Q is irreducible of degree >= 3), so no pole lies in the range.
+fn root_sum_fractions<'h>(sx: &mut Sx<'_, '_, '_, 'h>, f: T<'h>, k: T<'h>, lo: T<'h>, hi: Option<T<'h>>, m: &mut Meter) -> Res<Option<T<'h>>> {
+    let g = sx.ev("together", &[f])?;
+    let ring = w!(sx, sx.ring(&[g], &[k], m));
+    if ring.nvars() != 1 || !sx.free(lo, k) || hi.is_some_and(|h| !sx.free(h, k)) {
+        return Ok(None);
+    }
+    let v = some!(ring.var(k));
+    let rf = some!(w!(sx, sx.read(g, &ring, m)));
+    let (dn, dd) = (rf.num.degree(v).unwrap_or(0), some!(rf.den.degree(v)));
+    if dn >= dd || hi.is_none() && dd < dn + 2 {
+        return Ok(None);
+    }
+    let fac = w!(sx, mc_poly::factor::factor(&rf.den, false, m));
+    let qs: Vec<_> = fac.factors.iter().filter(|q| q.0.degree(v).is_some_and(|d| d > 0)).collect();
+    let [(q, 1)] = qs.as_slice() else { return Ok(None) };
+    if q.degree(v).is_none_or(|d| d < 3) {
+        return Ok(None);
+    }
+    let qt = w!(sx, sx.pterm(&rf.den, &ring, m));
+    let pt = w!(sx, sx.pterm(&rf.num, &ring, m));
+    let dq = sx.ev("d", &[qt, k])?;
+    let w = sx.div(pt, dq)?;
+    let lk = sx.sub(lo, k)?;
+    let dlo = sx.ev("digamma", &[lk])?;
+    let body = match hi {
+        Some(hi) => {
+            let hk = sx.sub(hi, k)?;
+            let hk1 = sx.plus(hk, 1)?;
+            let dhi = sx.ev("digamma", &[hk1])?;
+            let diff = sx.sub(dhi, dlo)?;
+            sx.mul(&[w, diff])?
+        }
+        None => sx.mul(&[sx.int(-1), w, dlo])?,
+    };
+    let x = sx.list(&[k]);
+    let qf = sx.call("fn", &[x, qt]);
+    let bf = sx.call("fn", &[x, body]);
+    Ok(Some(sx.ev("root_sum", &[qf, bf])?))
 }
 
 /// `sin(pi u)` with `sin(i pi x) = i sinh(pi x)`.

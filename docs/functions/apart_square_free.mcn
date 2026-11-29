@@ -57,6 +57,22 @@ apart_square_free((exp(x)^2 - 2)/(exp(4*x) - 2*exp(2*x) + 1))
 #% output
 #= -1/(-1 + exp(2*x))^2 + (-1 + exp(2*x))^-1
 
+#% subsection
+# Scope
+
+#% text
+# `modulus: p` works over the prime field; `trig: true` writes the denominators `1 - sin(x)^2`, `1 - cos(x)^2` by Pythagoras:
+
+#% cell
+apart_square_free((x^2 - 2)/(x^4 - 2*x^2 + 1), modulus: 5)
+#% output
+#= 4/(4 + x^2)^2 + (4 + x^2)^-1
+
+#% cell
+apart_square_free(15/((sin(x)^2 - 1)*(sin(x) + 4)), trig: true)
+#% output
+#= -(4 - sin(x))*sec(x)^2 + (4 + sin(x))^-1
+
 #% section
 # See also
 

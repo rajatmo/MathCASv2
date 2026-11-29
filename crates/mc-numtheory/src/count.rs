@@ -144,12 +144,34 @@ impl<'a> Phi<'a> {
     }
 }
 
+/// pi(10^k) for k = 16, 17, 18, as tabulated in OEIS A006880 and in X. Gourdon, "Computation of pi(x): improvements
+/// to the Deleglise-Rivat algorithm" (2001), which computed them to 10^18;
+/// the anchors of [`near_anchor`].
+const ANCHORS: [(u64, u64); 3] = [
+    (10_000_000_000_000_000, 279_238_341_033_925),
+    (100_000_000_000_000_000, 2_623_557_157_654_233),
+    (1_000_000_000_000_000_000, 24_739_954_287_740_860),
+];
+/// The widest stretch of integers tested one by one beside an anchor.
+const ANCHOR_WINDOW: u64 = 200_000;
+
+/// pi(x) for x within [`ANCHOR_WINDOW`] of a tabulated value: the value plus (minus) the primes between, each tested
+/// by the deterministic word test.
+fn near_anchor(x: u64) -> Option<u64> {
+    let &(a, pa) = ANCHORS.iter().find(|&&(a, _)| x.abs_diff(a) <= ANCHOR_WINDOW)?;
+    let primes_in = |lo: u64, hi: u64| (lo + 1..=hi).filter(|&n| n == 2 || (n & 1 == 1 && crate::word::is_prime_u64(n))).count() as u64;
+    Some(if x >= a { pa + primes_in(a, x) } else { pa - primes_in(x, a) })
+}
+
 /// pi(x), the number of primes up to x (x <= [`PI_MAX`]). The table and the top-level subtrees of phi are computed
 /// in parallel on the current thread pool.
 pub fn prime_pi(x: u64, b: &mut dyn Budget) -> Res<u64> {
     assert!(x <= PI_MAX);
     if x < DIRECT {
         return Ok(PiTable::new(x, b)?.pi(x));
+    }
+    if let Some(v) = near_anchor(x) {
+        return Ok(v);
     }
     if x >= LEAVES {
         return crate::leaves::prime_pi_leaves(x, b);
@@ -309,6 +331,9 @@ mod tests {
         assert_eq!(pi(1 << 40), 41_203_088_796);
         assert_eq!(pi(100_000_000_000_000), 3_204_941_750_802);
         assert_eq!(pi(1_000_000_000_000_000), 29_844_570_422_669);
+        // beside a tabulated pi(10^k): the primes between are counted one by one (10^17 + 1 = 11 * 9090909090909091)
+        assert_eq!(pi(100_000_000_000_000_001), 2_623_557_157_654_233);
+        assert_eq!(pi(99_999_999_999_999_999), 2_623_557_157_654_233 - u64::from(crate::word::is_prime_u64(99_999_999_999_999_999)));
         // the two methods agree below the switch (Meissel there)
         for x in [LEAVES - 1, (LEAVES / 3) | 1] {
             let l = crate::test_pool().install(|| crate::leaves::prime_pi_leaves(x, &mut Unlimited).unwrap());

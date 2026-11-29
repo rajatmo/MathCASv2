@@ -45,7 +45,7 @@ use std::sync::Arc;
 /// The highest derivative used for a root at an end.
 const MAX_ORDER: usize = 5;
 /// The library functions a count may use.
-pub(crate) const COUNT_LIBRARY: &[&str] = &["gamma", "digamma", "polygamma", "bessel_j", "bessel_i", "airy_ai", "airy_bi"];
+pub(crate) const COUNT_LIBRARY: &[&str] = &["gamma", "digamma", "polygamma", "bessel_j", "bessel_i", "airy_ai", "airy_bi", "fresnel_s", "fresnel_c"];
 /// The most boxes one count may examine.
 const MAX_BOXES: u64 = 400_000;
 /// The working precisions tried in turn (bits).
@@ -91,6 +91,12 @@ pub(crate) fn count_roots<'h>(cx: &mut NativeCx<'_, '_, 'h>, stop: &Arc<AtomicBo
             _ => return Ok(Reply::Decline),
         },
     };
+    // a periodic f on a real range of many periods: one period counted, then the rest
+    if let (EndT::Num(a), EndT::Num(b)) = &ends {
+        if let Some(n) = periodic_count(cx, &env, *f, x, *a, *b)? {
+            return Ok(Reply::Done(n));
+        }
+    }
     // a meromorphic f on a bounded range: its zeros are those of the numerator N of f = N/D, once N and D are proved
     // to have no common zero there
     let (f, den) = match &ends {
@@ -165,6 +171,68 @@ pub(crate) fn count_roots<'h>(cx: &mut NativeCx<'_, '_, 'h>, stop: &Arc<AtomicBo
     Ok(r)
 }
 
+/// The fewest periods in a range that is counted by its period.
+const MIN_PERIODS: i64 = 4;
+
+/// The count on the real interval [a, b] (a < b) of an f with a period P proved (`function_period`, then
+/// `simplify(f(x + P) - f(x)) == 0`) when [a, b] holds at least [`MIN_PERIODS`] periods: with c1 and c2 the counts
+/// on [a, a + P] and [a, a + 2P], the half-open period [a, a + P) holds H = c2 - c1 roots (c2 = 2H + m and
+/// c1 = H + m, m the multiplicity at a, which a + P shares), so [a, b] holds N H + count([a, b - N P]) with
+/// N = floor((b - a)/P) (the last piece moved back by N periods). `None` when a step is not proved.
+fn periodic_count<'h>(cx: &mut NativeCx<'_, '_, 'h>, env: &Env<'h>, f: T<'h>, x: T<'h>, a: T<'h>, b: T<'h>) -> Res<Option<T<'h>>> {
+    let real = |cx: &mut NativeCx<'_, '_, 'h>, t: T<'h>| -> Res<Option<f64>> {
+        let v = cx.eval(env.call("n", &[t]))?;
+        Ok(match env.ar.num(v) {
+            Some(Num::Real(r)) => Some(r.to_f64()).filter(|v| v.is_finite()),
+            _ => None,
+        })
+    };
+    let (Some(fa), Some(fb)) = (real(cx, a)?, real(cx, b)?) else { return Ok(None) };
+    if fa.is_nan() || fb.is_nan() || fa >= fb {
+        return Ok(None);
+    }
+    let period = cx.eval(env.call("function_period", &[f, x]))?;
+    if env.contains(period, x) || env.as_list(period).is_some() {
+        return Ok(None);
+    }
+    let Some(pv) = real(cx, period)? else { return Ok(None) };
+    if pv.is_nan() || pv <= 0.0 || (fb - fa) / pv < MIN_PERIODS as f64 {
+        return Ok(None);
+    }
+    // the period proved: f(x + P) - f(x) simplifies to 0
+    let shifted = cx.eval(env.call("rewrite", &[f, env.call(names::RULE, &[x, env.ar.add(&[x, period])])]))?;
+    let diff = cx.eval(env.call("simplify", &[env.ar.add(&[shifted, env.ar.mul(&[env.int(-1), f])])]))?;
+    if !matches!(env.ar.num(diff), Some(n) if n.is_zero() && n.is_exact()) {
+        return Ok(None);
+    }
+    let span = env.ar.add(&[b, env.ar.mul(&[env.int(-1), a])]);
+    let nt = cx.eval(env.call("floor", &[env.ar.mul(&[span, env.ar.pow(period, env.int(-1))])]))?;
+    let View::Int(n) = env.h().view(nt) else { return Ok(None) };
+    if n < MIN_PERIODS - 1 {
+        return Ok(None);
+    }
+    let count = |cx: &mut NativeCx<'_, '_, 'h>, lo: T<'h>, hi: T<'h>| -> Res<Option<i64>> {
+        let lo = cx.eval(lo)?;
+        let hi = cx.eval(hi)?;
+        let c = cx.eval(env.call("count_roots", &[f, env.list(&[x, lo, hi])]))?;
+        Ok(match env.h().view(c) {
+            View::Int(k) => Some(k),
+            _ => None,
+        })
+    };
+    let one = env.ar.add(&[a, period]);
+    let two = env.ar.add(&[a, env.ar.mul(&[env.int(2), period])]);
+    let (Some(c1), Some(c2)) = (count(cx, a, one)?, count(cx, a, two)?) else { return Ok(None) };
+    let per = c2 - c1;
+    if per < 0 || c1 < per {
+        return Ok(None);
+    }
+    let rest_end = env.ar.add(&[b, env.ar.mul(&[env.int(-n), period])]);
+    let Some(rest) = count(cx, a, rest_end)? else { return Ok(None) };
+    let Some(total) = n.checked_mul(per).and_then(|v| v.checked_add(rest)) else { return Ok(None) };
+    Ok(Some(env.int(total)))
+}
+
 /// Whether f is exactly 0 at the number a, and the exact zeros of f, f', ... there (as `count_at` reads them).
 fn exact_zeros<'h>(cx: &mut NativeCx<'_, '_, 'h>, env: &Env<'h>, ds: &[T<'h>], x: T<'h>, a: T<'h>) -> Res<Vec<bool>> {
     let mut z = vec![];
@@ -193,7 +261,8 @@ fn end_zeros<'h>(cx: &mut NativeCx<'_, '_, 'h>, env: &Env<'h>, ds: &[T<'h>], x: 
     Ok(zeros)
 }
 
-/// The integers strictly inside the real interval (a, b) where f is exactly 0, in increasing order, each with its
+/// The integers and the multiples of pi/24 strictly inside the real interval (a, b) where f is exactly 0 (a multiple
+/// root of a function of circular functions sits at such a point), in increasing order, each with its
 /// multiplicity (the number of leading exact zeros of f, f', ...); `Some(vec![])` for a complex range or none,
 /// `None` when a multiplicity exceeds the derivatives at hand.
 fn interior_zeros<'h>(cx: &mut NativeCx<'_, '_, 'h>, env: &Env<'h>, ds: &[T<'h>], x: T<'h>, a: T<'h>, b: T<'h>) -> Res<Option<Vec<(T<'h>, u64)>>> {
@@ -210,9 +279,24 @@ fn interior_zeros<'h>(cx: &mut NativeCx<'_, '_, 'h>, env: &Env<'h>, ds: &[T<'h>]
         return Ok(Some(vec![]));
     }
     let mut out = vec![];
+    // the candidates: the integers and the multiples of pi/24 inside, in increasing order
+    let mut cands: Vec<(f64, T<'h>)> = vec![];
     let mut k = lo.ceil() as i64;
     while (k as f64) <= hi {
-        let kt = env.int(k);
+        cands.push((k as f64, env.int(k)));
+        k += 1;
+    }
+    let step = std::f64::consts::PI / 24.0;
+    let mut j = (lo / step).ceil() as i64;
+    while (j as f64) * step <= hi {
+        if j != 0 {
+            let t = cx.eval(env.ar.mul(&[env.int(j), env.sym("pi"), env.ar.pow(env.int(24), env.int(-1))]))?;
+            cands.push(((j as f64) * step, t));
+        }
+        j += 1;
+    }
+    cands.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for (_, kt) in cands {
         // strictly inside, decided exactly
         let inside = cx.eval(env.call("less", &[env.call("min", &[a, b]), kt]))?;
         let inside2 = cx.eval(env.call("less", &[kt, env.call("max", &[a, b])]))?;
@@ -226,7 +310,6 @@ fn interior_zeros<'h>(cx: &mut NativeCx<'_, '_, 'h>, env: &Env<'h>, ds: &[T<'h>]
                 out.push((kt, mult as u64));
             }
         }
-        k += 1;
     }
     Ok(Some(out))
 }

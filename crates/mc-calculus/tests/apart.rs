@@ -66,11 +66,12 @@ fn unchanged_and_declined() {
         ("apart(1/(x + 1), x)", "(1 + x)^-1"),
         ("apart((x + 1)^-2, x)", "(1 + x)^-2"),
         ("apart(y/(y + 1), x)", "y/(1 + y)"),
+        // a rational function of the kernel x^(1/2) (t/(t^2 + 1) is already its own partial fraction)
+        ("apart(x^(1/2)/(x + 1), x)", "x^(1/2)/(1 + x)"),
         // a cancelled denominator gives the expanded quotient
         ("apart((x^2 - 1)/(x - 1), x)", "1 + x"),
         // not rational in x, inexact: unevaluated
         ("apart(sin(x)/(x + 1), x)", "apart((1 + x)^-1*sin(x), x)"),
-        ("apart(x^(1/2)/(x + 1), x)", "apart(x^(1/2)/(1 + x), x)"),
         ("apart(1.5/(x^2 - 1), x)", "apart(1.5/(-1 + x^2), x)"),
         // several variables and none named: in the last one (y), where 1/(x y + 1) is already a partial fraction
         ("apart(1/(x*y + 1))", "(1 + x*y)^-1"),

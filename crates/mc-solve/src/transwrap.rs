@@ -131,6 +131,72 @@ impl Native for CountRoots {
     }
 }
 
+/// `solve`, `reduce` and `n_solve` of a square system of analytic equations with bounds on the real and imaginary
+/// parts of every unknown: every root in the box (`mc_algebra::transsys`).
+pub(crate) fn system_box<'h>(cx: &mut NativeCx<'_, '_, 'h>, stop: &Arc<AtomicBool>, args: &[T<'h>], form: transroot::Form) -> Res<Option<T<'h>>> {
+    use mc_algebra::transsys::{solve_box, SysForm};
+    let form = match form {
+        transroot::Form::Rules => SysForm::Rules,
+        transroot::Form::Condition => SysForm::Condition,
+        transroot::Form::Numbers => SysForm::Numbers,
+    };
+    solve_box(cx, stop, args, form)
+}
+
+/// `find_instance` of a square system of analytic equations over the complex numbers, after the methods installed
+/// before decline: roots from a seeded search, as root objects of the system.
+pub(crate) struct SystemInstance {
+    pub inner: Box<dyn Native>,
+    pub stop: Arc<AtomicBool>,
+}
+
+impl Native for SystemInstance {
+    fn reads_term(&self) -> bool {
+        self.inner.reads_term()
+    }
+
+    fn curried(&self) -> bool {
+        self.inner.curried()
+    }
+
+    fn trace(&mut self, visit: &mut dyn FnMut(&mut mc_core::Raw)) {
+        self.inner.trace(visit);
+    }
+
+    fn call<'h>(&self, cx: &mut NativeCx<'_, '_, 'h>, t: T<'h>, args: &[T<'h>]) -> Res<Reply<'h>> {
+        // a polynomial system of huge degree: the seeded search first (the exact methods would build its polynomials)
+        if mc_algebra::transsys::huge_system(cx, args)? {
+            if let Some(v) = mc_algebra::transsys::find_instance(cx, &self.stop, args)? {
+                return Ok(Reply::Done(v));
+            }
+        }
+        let r = self.inner.call(cx, t, args)?;
+        let h = cx.heap();
+        let fi = h.sym_term(h.sym("find_instance"));
+        let open = match &r {
+            Reply::Decline => true,
+            Reply::Done(v) => matches!(h.view(*v), View::App { head, .. } if head == fi),
+            _ => false,
+        };
+        if !open {
+            return Ok(r);
+        }
+        if let Some(v) = mc_algebra::transsys::find_instance(cx, &self.stop, args)? {
+            return Ok(Reply::Done(v));
+        }
+        Ok(match transroot::find_in_plane(cx, &self.stop, args)? {
+            Some(v) => Reply::Done(v),
+            None => r,
+        })
+    }
+}
+
+/// Wraps `find_instance` after every other method of it is installed.
+pub(crate) fn install_late(k: &mut mc_eval::Kernel, h: &mc_core::Heap, stop: &Arc<AtomicBool>) {
+    let st = stop.clone();
+    k.wrap_native(h.sym("find_instance"), move |inner| Box::new(SystemInstance { inner, stop: st }));
+}
+
 /// Wraps `n`, `count_roots` and the extrema (after the natives they wrap are installed).
 pub(crate) fn install(k: &mut mc_eval::Kernel, h: &mc_core::Heap, stop: &Arc<AtomicBool>) {
     let st = stop.clone();

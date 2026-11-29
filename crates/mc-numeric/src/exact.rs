@@ -472,12 +472,31 @@ impl<'a, 'h, S: Store + ?Sized> Exact<'a, 'h, S> {
             let l = if r == Rat::from_i64(1) { self.st.int(0) } else { self.call(Fun::Log, self.rat_term(&r)) };
             return Some(self.ar.add(&[l, angle]));
         }
-        // log(e^y) = y for real y
+        // log(e^y) = y for real y; log(c^y) = y log(c) for a positive real constant c (pi, e, golden_ratio, ...)
+        // and a real constant exponent y (log(pi^e) = e log(pi)): c^y = exp(y log c) with y log c real, and log of
+        // exp(t) is t for real t
         let View::App { head, args: [b, y] } = self.st.view(x) else {
             return None;
         };
-        (head == self.st.sym_term(self.nm.pow()) && *b == e && matches!(self.ar.num(*y), Some(Num::Real(_))))
-            .then_some(*y)
+        if head != self.st.sym_term(self.nm.pow()) {
+            return None;
+        }
+        let real_y = matches!(self.ar.num(*y), Some(Num::Real(_))) || self.positive_constant(*y);
+        if *b == e && real_y {
+            return Some(*y);
+        }
+        (real_y && self.positive_constant(*b)).then(|| self.ar.mul(&[*y, self.call(Fun::Log, *b)]))
+    }
+
+    /// A named positive real constant (pi, e, euler_gamma, catalan, golden_ratio), alone or times a positive
+    /// rational number.
+    fn positive_constant(&self, t: T<'h>) -> bool {
+        let named = |u: T<'h>| [Const::Pi, Const::E, Const::EulerGamma, Const::Catalan, Const::GoldenRatio].iter().any(|&c| self.constant(c) == u);
+        if named(t) {
+            return true;
+        }
+        let View::App { head, args: [a, c] } = self.st.view(t) else { return false };
+        head == self.st.sym_term(self.nm.mul()) && named(*c) && matches!(self.rat(*a), Some(r) if !r.num.neg && !r.is_zero())
     }
 
     fn inf(&self) -> T<'h> {

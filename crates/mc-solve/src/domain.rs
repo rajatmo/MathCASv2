@@ -555,7 +555,8 @@ pub fn solve<'h>(cx: &mut NativeCx<'_, '_, 'h>, args: &[T<'h>]) -> Res<Option<T<
         }
         sort_by_value(cx, &mut kept)?;
     }
-    Ok(Some(cx.list(&kept)))
+    let l = cx.list(&kept);
+    Ok(Some(drop_proven(cx, l)?))
 }
 
 /// The solutions `[x -> conditional_expression(v(c(1)), element(c(1), integers))]` replaced by their members
@@ -583,6 +584,14 @@ fn expand_families<'h>(cx: &mut NativeCx<'_, '_, 'h>, sols: Vec<T<'h>>, a: f64, 
         };
         let c1 = h.app(gen, &[h.int(1)]);
         let c2 = h.app(gen, &[h.int(2)]);
+        // members that are not numbers (a parameter in the value: asin(a) + 2 pi c(1)) cannot be placed in [a, b]:
+        // the family stays (with its conditions), never "no member is real"
+        let mut ps = vec![];
+        symbols(h, w, &[x], &mut ps);
+        if ps.iter().any(|&p| p != gen) {
+            out.push(s);
+            continue;
+        }
         if mentions(h, w, &[c2]) {
             // two parameters (a family nested in a family): the members with |c(k)| <= 6 in [a, b]
             let mut seen: Vec<f64> = vec![];
@@ -1688,6 +1697,157 @@ fn signed_domain(name: &str) -> Option<(&'static str, &'static str)> {
     Some((base, rel))
 }
 
+/// `solve((a or b or ...) and rest, xs, ...)` where a disjunct is not an equation (an order relation, as in the
+/// singular set of a function: `x == 0 or abs(x) <= -1 or f(x) == 0`): each disjunct with the rest solved alone and
+/// the solutions joined (each once). A disjunct without an equation counts only when `reduce` shows it empty with
+/// the rest; otherwise, or when a part has no list of solutions, `None` (the other methods go on).
+pub fn solve_disjuncts<'h>(cx: &mut NativeCx<'_, '_, 'h>, args: &[T<'h>]) -> Res<Option<T<'h>>> {
+    let h = cx.heap();
+    let Some((&cond, rest_args)) = args.split_first() else { return Ok(None) };
+    let Some(&xs) = rest_args.first() else { return Ok(None) };
+    let mut parts = vec![];
+    conjuncts(h, cond, &mut parts);
+    let is_or = |t: T<'h>| head_name(h, t).as_deref() == Some("or");
+    let ors: Vec<usize> = (0..parts.len()).filter(|&i| is_or(parts[i])).collect();
+    let [i] = ors[..] else { return Ok(None) };
+    let View::App { args: ds, .. } = h.view(parts[i]) else { return Ok(None) };
+    let ds = ds.to_vec();
+    if ds.iter().all(|&d| head_name(h, d).as_deref() == Some("equal")) {
+        return Ok(None);
+    }
+    let others: Vec<T<'h>> = parts.iter().enumerate().filter(|&(j, _)| j != i).map(|(_, &p)| p).collect();
+    let mut all: Vec<T<'h>> = vec![];
+    for d in ds {
+        let mut c = vec![d];
+        c.extend(others.iter().copied());
+        let ct = if c.len() == 1 { c[0] } else { h.call(h.sym("and"), &c) };
+        let mut eqs = vec![];
+        conjuncts(h, d, &mut eqs);
+        let has_eq = eqs.iter().any(|&e| head_name(h, e).as_deref() == Some("equal"));
+        if !has_eq {
+            let mut ra = vec![ct, xs];
+            ra.extend(rest_args.iter().skip(1).copied().filter(|&a| matches!(h.view(a), View::Sym(_))));
+            let r = cx.eval(h.call(h.sym("reduce"), &ra))?;
+            if r == h.sym_term(h.sym(names::FALSE)) {
+                continue;
+            }
+            return Ok(None);
+        }
+        let mut sa = vec![ct];
+        sa.extend(rest_args.iter().copied());
+        let r = cx.eval(h.call(h.sym("solve"), &sa))?;
+        let Some(items) = cx.as_list(r).map(|v| v.to_vec()) else { return Ok(None) };
+        if items.iter().any(|&s| cx.as_list(s).is_none()) {
+            return Ok(None);
+        }
+        for s in items {
+            if !all.contains(&s) {
+                all.push(s);
+            }
+        }
+    }
+    // the disjuncts' solutions in the disjuncts' order (each solve's own order inside)
+    Ok(Some(cx.list(&all)))
+}
+
+/// `reduce(cond, x)` of one complex unknown that the order relations hold only through `abs(x ...)`: the solutions
+/// of `solve` over the complex numbers (families of every branch with their conditions) as a condition, with the
+/// conditions proved for every member of a family dropped ([`disk_holds`]). `None` when solve gives no list.
+pub fn complex_by_solve<'h>(cx: &mut NativeCx<'_, '_, 'h>, cond: T<'h>, x: T<'h>) -> Res<Option<T<'h>>> {
+    let h = cx.heap();
+    let complexes = h.sym_term(h.sym("complexes"));
+    let Some(sols) = solve(cx, &[cond, x, complexes, no_facts_option(h)])? else { return Ok(None) };
+    if cx.as_list(sols).is_none_or(|v| v.iter().any(|&s| cx.as_list(s).is_none())) {
+        return Ok(None);
+    }
+    Ok(rules_as_condition(cx, sols))
+}
+
+/// The solutions `sols` with the conjuncts of their conditional values that hold for every member of the family
+/// removed ([`disk_holds`]); other terms unchanged.
+fn drop_proven<'h>(cx: &mut NativeCx<'_, '_, 'h>, sols: T<'h>) -> Res<T<'h>> {
+    let h = cx.heap();
+    let Some(items) = cx.as_list(sols).map(|v| v.to_vec()) else { return Ok(sols) };
+    let mut out = vec![];
+    let mut changed = false;
+    for s in items {
+        let Some(rules) = cx.as_list(s).map(|v| v.to_vec()) else {
+            out.push(s);
+            continue;
+        };
+        let mut new = vec![];
+        for r in rules {
+            let View::App { head, args: &[a, b] } = h.view(r) else {
+                new.push(r);
+                continue;
+            };
+            let b2 = match h.view(b) {
+                View::App { head: ch, args: &[v, c] } if head_name(h, b).as_deref() == Some(mc_decide::CONDITIONAL) => {
+                    let mut parts = vec![];
+                    conjuncts(h, c, &mut parts);
+                    let mut kept = vec![];
+                    for p in parts {
+                        if !disk_holds(cx, p, v)? {
+                            kept.push(p);
+                        }
+                    }
+                    match kept.len() {
+                        0 => v,
+                        1 => h.app(ch, &[v, kept[0]]),
+                        _ => h.app(ch, &[v, h.call(h.sym("and"), &kept)]),
+                    }
+                }
+                _ => b,
+            };
+            changed |= b2 != b;
+            new.push(h.app(head, &[a, b2]));
+        }
+        out.push(cx.list(&new));
+    }
+    if !changed {
+        return Ok(sols);
+    }
+    Ok(cx.list(&out))
+}
+
+/// Is the condition `abs(w) < b` (or `<=`) true for every member `w = 1/product_log(k, z)` of a family (k an
+/// integer, z a nonzero number, b > 0)? With W = W_k(z), W e^W = z gives |W| = |z| e^(-Re W); |w| >= b means
+/// |W| <= 1/b, so Re W >= log(b |z|), and |W| >= |Re W| >= log(b |z|). Both hold only if log(b |z|) <= 1/b:
+/// when log(b |z|) > 1/b the condition holds for every k (decided with a margin at machine precision).
+fn disk_holds<'h>(cx: &mut NativeCx<'_, '_, 'h>, p: T<'h>, w: T<'h>) -> Res<bool> {
+    let h = cx.heap();
+    if !matches!(head_name(h, p).as_deref(), Some("less" | "less_equal")) {
+        return Ok(false);
+    }
+    let View::App { args: &[l, bt], .. } = h.view(p) else { return Ok(false) };
+    if head_name(h, l).as_deref() != Some("abs") {
+        return Ok(false);
+    }
+    let View::App { args: &[inner], .. } = h.view(l) else { return Ok(false) };
+    if inner != w {
+        return Ok(false);
+    }
+    let View::App { args: &[base, e], .. } = h.view(w) else { return Ok(false) };
+    if head_name(h, w).as_deref() != Some(names::POW) || e != h.int(-1) || head_name(h, base).as_deref() != Some("product_log") {
+        return Ok(false);
+    }
+    let View::App { args: &[_, z], .. } = h.view(base) else { return Ok(false) };
+    let num = |cx: &mut NativeCx<'_, '_, 'h>, t: T<'h>| -> Res<Option<f64>> {
+        let v = cx.eval(h.call(h.sym("n"), &[t]))?;
+        Ok(match h.view(v) {
+            View::Real(f) => Some(f),
+            View::Int(i) => Some(i as f64),
+            _ => None,
+        })
+    };
+    let Some(b) = num(cx, bt)? else { return Ok(false) };
+    let Some(az) = num(cx, h.call(h.sym("abs"), &[z]))? else { return Ok(false) };
+    if !(b > 0.0 && az > 0.0 && b.is_finite() && az.is_finite()) {
+        return Ok(false);
+    }
+    Ok((b * az).ln() > 1.0 / b + 1e-9 * (1.0 + 1.0 / b))
+}
+
 /// A list of solutions `[[x -> a, ...], ...]` as a disjunction of conjunctions of equations; `None` when it is not
 /// one.
 fn rules_as_condition<'h>(cx: &mut NativeCx<'_, '_, 'h>, sols: T<'h>) -> Option<T<'h>> {
@@ -2281,7 +2441,7 @@ fn membership<'h>(cx: &mut NativeCx<'_, '_, 'h>, c: T<'h>) -> Res<Option<bool>> 
 
 /// Does `t` mention one of `vars` other than inside `abs`, `re`, `im_part` or `arg` (real functions of a complex
 /// number)?
-fn mentions_outside_parts<'h>(h: &'h impl Store, t: T<'h>, vars: &[T<'h>]) -> bool {
+pub(crate) fn mentions_outside_parts<'h>(h: &'h impl Store, t: T<'h>, vars: &[T<'h>]) -> bool {
     let mut stack = vec![t];
     while let Some(u) = stack.pop() {
         if vars.contains(&u) {

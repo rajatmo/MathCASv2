@@ -23,7 +23,8 @@ pub fn symbols<'h>(sx: &Sx<'_, '_, '_, 'h>, t: T<'h>, except: &[T<'h>]) -> Vec<T
         match h.view(u) {
             View::Sym(s) => {
                 let name = h.sym_name(s);
-                if !except.contains(&u) && !out.contains(&u) && !CONSTANTS.contains(&name.as_str()) && !name.contains('$') {
+                if !except.contains(&u) && !out.contains(&u) && !CONSTANTS.contains(&name.as_str()) && !name.contains('$') && !name.starts_with('&') {
+                    // (a slot `&1` of a pure function inside a root object is no parameter)
                     out.push(u);
                 }
             }

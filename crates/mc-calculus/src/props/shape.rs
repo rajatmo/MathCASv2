@@ -230,6 +230,20 @@ fn decide<'h>(cx: &mut NativeCx<'_, '_, 'h>, b: &Build<'h>, s: &Spec<'h>, order:
             let imp = cx.eval(b.call("or", &[b.call("not", &[hyp]), body]))?;
             Ok(if free(imp) { imp } else { b.call("for_all", &[xs, imp]) })
         };
+        // a form of even degree in two variables on the whole plane: the sentences in one variable
+        if cx.is_true(region) && den == b.one() {
+            let fs = [
+                super::hadamard::form_sentence(cx, b, nd, up, &s.vars)?,
+                super::hadamard::form_sentence(cx, b, nd, down_rel, &s.vars)?,
+                super::hadamard::form_sentence(cx, b, num, "equal", &s.vars)?,
+            ];
+            if let [Some(a), Some(c), Some(z)] = fs {
+                s_up.push(a);
+                s_down.push(c);
+                s_zero.push(z);
+                continue;
+            }
+        }
         s_up.push(all(cx, b.call(up, &[nd, b.zero()]))?);
         s_down.push(all(cx, b.call(down_rel, &[nd, b.zero()]))?);
         s_zero.push(all(cx, b.call("equal", &[num, b.zero()]))?);

@@ -41,6 +41,22 @@ clebsch_gordan([a, b], [c, d], [j, m])
 #% output
 #= (-1)^(a + m - c)*(1 + 2*j)^(1/2)*three_j_symbol([a, b], [c, d], [j, -m])
 
+#% subsection
+# Scope
+
+#% text
+# With numeric momenta and one symbolic magnetic number the selection rule `m = m1 + m2` fixes it; with symbolic momenta the stretched case `j = j1 + j2` is written with the conditions under which it is nonzero:
+
+#% cell
+clebsch_gordan([5, 0], [4, m], [1, 0])
+#% output
+#= piecewise([[(1/33)*165^(1/2), m == 0]], 0)
+
+#% cell
+clebsch_gordan([j1, m1], [j2, m2], [j1 + j2, m1 + m2])
+#% output
+#= piecewise([[(factorial(j1 + j2 + m1 + m2)*factorial(j1 + j2 - m1 - m2)*factorial(2*j1)*factorial(2*j2)/(factorial(j1 + m1)*factorial(j1 - m1)*factorial(j2 + m2)*factorial(j2 - m2)*factorial(2*(j1 + j2))))^(1/2), element(j1 + m1, integers) and element(j1 - m1, integers) and element(j2 + m2, integers) and element(j2 - m2, integers) and j1 + m1 >= 0 and j1 - m1 >= 0 and j2 + m2 >= 0 and j2 - m2 >= 0]], 0)
+
 #% section
 # See also
 

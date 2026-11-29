@@ -96,10 +96,10 @@ fn intervals() {
     assert_eq!(ev("count_roots(x^3*sin(x), [x, 0, 10])"), "7");
     assert_eq!(ev("count_roots(sin(x), [x, -pi, pi])"), "3");
     assert_eq!(ev("count_roots(sin(x)^2, [x, 0, 3])"), "2");
-    // a double root at an integer inside the interval, where the function is exactly 0, is counted twice; one at
-    // a point that is not exact (pi) is not proved: no count
+    // a double root at an integer inside the interval, where the function is exactly 0, is counted twice; so are
+    // the double roots at the multiples of pi (-pi, 0, pi), where sin is exactly 0
     assert_eq!(ev("count_roots(sin(x)^2, [x, -1, 1])"), "2");
-    assert!(ev("count_roots(sin(x)^2, [x, -4, 4])").starts_with("count_roots("));
+    assert_eq!(ev("count_roots(sin(x)^2, [x, -4, 4])"), "6");
     // outside the real domain on part of the interval: no count
     assert!(ev("count_roots(sqrt(x) - 1/2, [x, -1, 1])").starts_with("count_roots("));
 }

@@ -187,6 +187,7 @@ pub fn install(k: &mut Kernel, h: &Heap, stop: &Arc<AtomicBool>) -> mc_jit::Jit 
     mc_solve::install(k, h, stop);
     mc_decide::install(k, h, stop);
     mc_cad::install(k, h, stop);
+    mc_solve::install_late(k, h, stop);
     mc_sums::install(k, h, stop);
     // the session generator: fresh per engine, seeded from the operating system (decision RNG.2)
     let rng = mc_random::install(k, h);

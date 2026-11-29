@@ -91,6 +91,10 @@ impl SolveNative {
             if let [spec] = args {
                 return mc_algebra::transroot::root_native(cx, &self.stop, _t, *spec);
             }
+            // root([[f1, ..., fn], [z1, ..., zn]], k): a coordinate of the root of a system
+            if mc_algebra::transsys::is_root_object(h, _t) {
+                return mc_algebra::transsys::root_native(cx, &self.stop, _t);
+            }
         }
         // the value forms: the solutions of solve and n_solve without the rules
         if matches!(self.f, SolveFn::SolveValues | SolveFn::NSolveValues) {
@@ -181,9 +185,15 @@ impl SolveNative {
             if let Some(r) = solve_region(cx, &self.stop, args, form)? {
                 return Ok(Reply::Done(r));
             }
+            if let Some(r) = crate::transwrap::system_box(cx, &self.stop, args, form)? {
+                return Ok(Reply::Done(r));
+            }
         }
         // a domain or conditions: solve the equations, then keep the solutions in the domain that meet them
         if self.f == SolveFn::Solve {
+            if let Some(r) = crate::domain::solve_disjuncts(cx, args)? {
+                return Ok(Reply::Done(r));
+            }
             // `element(points, region)` as the region's membership condition (as reduce does)
             if let Some((&c, rest)) = args.split_first() {
                 if let Some(c2) = crate::reduce::regions(cx, c)? {
