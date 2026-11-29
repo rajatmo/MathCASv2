@@ -1,0 +1,1 @@
+Answers for many more inputs: families of solutions over the complexes, series of special functions at infinity, asymptotic sums and products, certified roots of systems, structured matrices and new transforms. Many corrected answers (see the changelog).

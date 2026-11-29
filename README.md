@@ -152,13 +152,13 @@ mc-repl notebook.mcn --update    # evaluate a notebook and write its outputs bac
   equation is substituted in. A result that its check refutes is not returned. These are numerical checks at
   a few points, not proofs, and some results have no check: a solution whose substitution cannot be decided
   is kept, and so are values of functions computed by a single method.
-- **The test suite** has about 3,900 tests, and the 1,900 documentation pages are re-run on each build: a stored
+- **The test suite** has about 4,100 tests, and the 1,900 documentation pages are re-run on each build: a stored
   output that no longer matches fails the build.
 - **A large example corpus** (about 44,000 inputs with known answers, of which about 40,000 can be compared) is
-  run before each release. In 0.18.0, 94.0% give the known answer or one shown equal to it by a check. Of the
+  run before each release. In 0.19.0, 95.2% give the known answer or one shown equal to it by a check. Of the
   rest, most are inputs MathCAS leaves unevaluated or answers only in part. Every answer whose value differed
   from the known one was examined for this release, each with a computation independent of MathCAS: the wrong
-  ones were corrected, about 50 differ because the known answer is itself wrong or less accurate, and fewer
+  ones were corrected, about 120 differ because the known answer is itself wrong or less accurate, and fewer
   than 10 could not be decided. That is a
   statement about this corpus, not a proof: if you find a wrong answer, please open an issue with the input.
 

@@ -1,8 +1,39 @@
 # Changelog
 
-## Not released yet
+## 0.19.0 (2026-11-29)
+
+**Answers where there were none.** About 860 inputs that stayed unevaluated, failed or timed out now have an
+answer, each checked by a computation that does not share code with the one that produced it.
+- Equations: `solve` and `reduce` give families of solutions over the complexes (exponential products, strips,
+  Jacobi lattices, `product_log` branches) and agree with each other on them; certified roots of systems of
+  transcendental equations, also as root objects; `find_instance` with two equations; proofs that a map is
+  bijective or surjective; more partial fractions, factor lists and angular-momentum symbols.
+- Calculus: asymptotic sums and products of terms without a closed sum, first-order nonlinear PDEs (Lagrange and
+  Charpit, complete integrals), Jacobi periods with m > 1, series of `asin` and `acos` at infinity in every
+  direction, more transforms, convolutions and changes of variables.
+- Special functions: series at infinity and at branch points, each with the sector where it holds stated, and
+  connection-formula forms at minus infinity for the Bessel family, `pochhammer` and `beta`; Barnes G, Mathieu,
+  Fox H and Coulomb expansions; antiderivatives of Lommel, inverse Weierstrass, elliptic log and Carlson
+  functions; `polylog` of integer order near the unit circle.
+- Linear algebra and numerics: identity, diagonal, Toeplitz, Hankel and Cauchy matrices as objects with
+  properties; fits with other norms; matrix logarithms of defective matrices; `n_dsolve` with event location and
+  projection; `find_root` retries a failed machine iteration in balls; `n_integrate` of integrands that leave
+  the machine range; `to_expression` reads TeX and MathML; colour distance by CIEDE2000.
+- `knapsack_solve` with several optima gives the lexicographically largest one, as its page now says.
 
 **Wrong answers corrected.**
+- `minimize` and `min_value` in several variables no longer skip a face of the constraints whose critical points
+  were not found (the squared distance from the unit disk to (3, 4) came out as 20, not 16), and give the
+  infimum when it lies on an open side.
+- `solve([x*(x - 1) == 0, x*y == 0], [x, y])` keeps the isolated solution beside the curve of solutions, in
+  either order of the variables. `reduce(x^2 == -1 and abs(x) < 5, x)` gave `false`; `find_instance(exp(x) ==
+  -1, x)` gave no instance.
+- Functions of two infinite arguments whose joint limit does not exist (`elliptic_f`, `gamma`,
+  `gamma_regularized`, `bessel_k`, `inverse_jacobi_sn`, `elliptic_pi`) stay unevaluated instead of giving 0.
+- `jacobi_epsilon` outside the period rectangle, `lommel_t2` at large arguments, the series of
+  `spherical_bessel_j` at infinity, and `n_integrate` of `unit_box` and `unit_triangle` integrands over infinite
+  ranges gave wrong values; `difference_root` looped on some recurrences.
+- Series at infinity of Bessel-type functions and gamma quotients are stated with the sector where they hold.
 - `solve` applies every condition given with its equations. `solve(x^3 + x + 1 == 0 and element(x, reals), x)`
   returned the two complex roots as well; a condition that cannot be decided now stays with its solution as a
   `conditional_expression`, and a call whose equations are not solved fails instead of answering without its
