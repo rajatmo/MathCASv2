@@ -10,6 +10,9 @@
 # Details
 
 #% item
+# `series(lommel_s2(mu, nu, z), z, 0, n)` with symbolic parameters: the pieces z^(mu + 1), z^nu and z^-nu times power series in z^2 (DLMF 11.9.3, 11.9.5), for nu not an integer.
+
+#% item
 # `S_(mu, nu)(z)` is the solution of the same equation as `lommel_s1` that behaves like `z^(mu - 1)` for large `z` (DLMF 11.9.5); it is `s_(mu, nu)(z)` plus a combination of `bessel_j` and `bessel_y`.
 
 #% item

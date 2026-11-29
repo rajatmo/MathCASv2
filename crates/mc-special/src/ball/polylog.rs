@@ -423,6 +423,68 @@ fn mu_int(n: u64, mu: &Ball, wp: u64) -> Option<Ball> {
     Some(sum.add(&bernoulli_part(n, mu, false, wp)?, wp))
 }
 
+/// Li_n(e^mu) for an integer n >= 2 and a complex ball mu with |mu| <= 4.5 (below 2 pi): the expansion of
+/// [`mu_int`] with a complex variable, Li_n(e^mu) = sum_(k=0)^(n-2) zeta(n - k) mu^k/k! + mu^(n-1)/(n-1)!
+/// (H_(n-1) - log(-mu)) - mu^n/(2 n!) - sum_(j>=1) B_2j/(2j) mu^(n-1+2j)/(n-1+2j)! (DLMF 25.12.12 and 25.6.3). The
+/// terms of the last sum are at most 4 R_j |mu|^(n-1+2j)/(2 pi)^2j with R_j = (2j-1)!/(n-1+2j)! decreasing, so the
+/// tail from j on is at most that bound divided by 1 - (|mu|/2 pi)^2. `on_cut` (z real above 1, mu real and positive)
+/// takes log(-mu) = log(mu) + i pi, the limit from below the cut, as the non-integer orders do.
+pub(crate) fn mu_int_c(n: u64, mu: &CBall, on_cut: bool, wp: u64) -> Option<CBall> {
+    let cmod = |z: &CBall| up_f(&z.re) + up_f(&z.im);
+    let ma = cmod(mu);
+    if n < 2 || ma > 4.5 {
+        return None;
+    }
+    let mut sum = CBall::from_i64(0);
+    let mut pk = CBall::from_i64(1);
+    for k in 0..n - 1 {
+        sum = sum.add(&pk.mul_real(&zeta_int(n - k, wp)?, wp), wp);
+        pk = pk.mul(mu, wp).div(&CBall::from_i64(k as i64 + 1), wp)?;
+    }
+    let mut h = int(0);
+    for i in 1..n {
+        h = h.add(&int(1).div(&int(i as i64), wp)?, wp);
+    }
+    let lg = if on_cut {
+        CBall::new(el::log(&mu.re, wp)?, pi(wp)?)
+    } else {
+        mc_numeric::cball::log(&mu.neg(), wp)?
+    };
+    sum = sum.add(&pk.mul(&CBall::real(h).sub(&lg, wp), wp), wp);
+    pk = pk.mul(mu, wp).div(&CBall::from_i64(n as i64), wp)?;
+    sum = sum.sub(&pk.mul_real(&Ball::from_ratio(1, 2, wp), wp), wp);
+    // the Bernoulli part: pk is mu^n/n!; the term j is c_j mu^(n-1+2j)/(n-1+2j)! with c_j = -B_2j/(2j)
+    let mu2 = mu.mul(mu, wp);
+    let q2 = (ma / (2.0 * std::f64::consts::PI)).powi(2) * (1.0 + 1e-12);
+    let mut pw = pk.mul(mu, wp).div(&CBall::from_i64(n as i64 + 1), wp)?;
+    let mut big = cmod(&sum).log2();
+    // log2 of (2j - 1)!, kept as a running sum
+    let mut lfact = 0.0f64;
+    for j in 1..MAX_TERMS {
+        if stopped() {
+            return None;
+        }
+        if j > 1 {
+            lfact += ((2 * j - 2) as f64).log2() + ((2 * j - 1) as f64).log2();
+        }
+        // R_j |mu|^(n-1+2j) = (2j-1)! |pw|
+        // log2 |pw| without the double's range (|re| + |im| <= 2 max)
+        let lpw = 1.0 + log2_up(&pw.re).max(log2_up(&pw.im));
+        let lb = 2.0 + lfact + lpw - (2 * j) as f64 * (2.0 * std::f64::consts::PI).log2() - (1.0 - q2).log2();
+        if j > 1 && lb < big - wp as f64 - 4.0 {
+            let m = Mag::pow2(lb.ceil() as i64 + 1);
+            return Some(CBall::new(widen(sum.re, &m), widen(sum.im, &m)));
+        }
+        let b = b2n(j)?;
+        let c = b.mul(&Rat::new(Int::from_i64(-1), Int::from_i64(2 * j as i64)));
+        sum = sum.add(&pw.mul_real(&rat_ball(&c, wp), wp), wp);
+        big = big.max(cmod(&sum).log2());
+        let d = ((n + 2 * j) * (n + 2 * j + 1)) as i64;
+        pw = pw.mul(&mu2, wp).div(&CBall::from_i64(d), wp)?;
+    }
+    None
+}
+
 /// Li_n(-e^lambda), integer n >= 1, |lambda| < pi.
 fn eta_int(n: u64, lam: &Ball, wp: u64) -> Option<Ball> {
     let mut sum = int(0);

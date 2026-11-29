@@ -6,6 +6,8 @@ The dispatcher of `integrate`, definite and indefinite, and the base methods eve
 - `lib`: `antiderivative`, which tries linearity, then a base table, rational functions, and elementary functions.
 - `rational`: rational functions of `x` (Hermite reduction, logarithmic part, root sums, radicals).
 - `elementary`: a table, substitution and integration by parts, with trigonometric and algebraic submodules.
+- `special`: antiderivatives of special functions with symbolic parameters (Lommel series term by term, inverse
+  Weierstrass and complete Carlson integrals by parts) and the sinc kernel on prolate spheroidal functions.
 - `definite`: definite integrals (residues, Meijer G forms, delta functions, substitutions, conversion).
 - `portfolio`: the integration portfolio that combines the methods, including the tower-based engine of
   `mc-integrate` and the rule table of `mc-integrate-rules`.

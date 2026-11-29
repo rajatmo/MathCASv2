@@ -170,7 +170,9 @@ impl Native for Integrate {
                 let inexact = |t: T<'h>| matches!(h.view(t), View::Real(_) | View::Ball { .. });
                 // an interpolating function (an n_dsolve solution) has only a numerical integral (decision IOSYM.15)
                 let interp = !is_free_head(&b, *f, "interpolating_function");
-                if (inexact(lo) || inexact(hi) || interp) && closed_in(&b, *f, x) && closed_in(&b, lo, x) && closed_in(&b, hi, x) {
+                // so has an integrand with an inexact number in it (an approximate parameter): its value is
+                // approximate whatever the method
+                if (inexact(lo) || inexact(hi) || interp || holds_inexact(h, *f)) && closed_in(&b, *f, x) && closed_in(&b, lo, x) && closed_in(&b, hi, x) {
                     let r = cx.eval(h.call(h.sym("n_integrate"), &[*f, *spec]))?;
                     if !matches!(h.view(r), View::App { head, .. } if b.sym_of(head) == Some(h.sym(names::FAILURE)) || b.sym_of(head) == Some(h.sym("n_integrate"))) {
                         return Ok(Reply::Done(r));
@@ -238,6 +240,19 @@ fn is_free_head<'h>(b: &Build<'h>, t: T<'h>, name: &str) -> bool {
         }
     }
     true
+}
+
+/// Does `t` hold an inexact number?
+fn holds_inexact<'h>(h: &'h Heap, t: T<'h>) -> bool {
+    let mut stack = mc_api::walk::Walk::new(t);
+    while let Some(u) = stack.pop() {
+        match h.view(u) {
+            View::Real(_) | View::Ball { .. } => return true,
+            View::App { args, .. } => stack.extend(args.iter().copied()),
+            _ => {}
+        }
+    }
+    false
 }
 
 /// Does `f` mention no symbol but `x` and the numeric constants (interpolating functions count as constants)?

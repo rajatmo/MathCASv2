@@ -748,7 +748,8 @@ impl PowCheck for CBall {
 
 /// Li_s(z) on complex balls: the series for |z| < 0.95; for an integer order s >= 1 and |z| > 1.1 the inversion
 /// formula Li_s(z) + (-1)^s Li_s(1/z) = -(2 pi i)^s/s! B_s(1/2 + log(-z)/(2 pi i)) (DLMF 25.12.12 with the
-/// Bernoulli polynomial of 25.12.13 forms; Abramowitz and Stegun 27.7). The region 0.95 <= |z| <= 1.1 is not covered.
+/// Bernoulli polynomial of 25.12.13 forms; Abramowitz and Stegun 27.7); for 0.9 <= |z| <= 1.1 the expansion about
+/// z = 1 in log z (DLMF 25.12.12, `polylog::mu_int_c`).
 pub fn polylog(s: &CBall, z: &CBall, p: u64) -> Option<CBall> {
     if z.is_exact_zero() {
         return Some(c(0));
@@ -778,7 +779,9 @@ pub fn polylog(s: &CBall, z: &CBall, p: u64) -> Option<CBall> {
         }
         let n = sint? as u64;
         if zm <= 1.1 {
-            return None;
+            // the expansion about z = 1 in mu = log z (|mu| <= pi + 0.1 here)
+            let mu = if on_cut { CBall::new(mc_numeric::elementary::log(&z.re, wp)?, Ball::from_i64(0)) } else { cball::log(z, wp)? };
+            return super::polylog::mu_int_c(n, &mu, on_cut, wp);
         }
         let inv = c(1).div(z, wp)?;
         let li = polylog_series(s, &inv, wp)?;

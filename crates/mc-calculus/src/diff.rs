@@ -346,6 +346,10 @@ impl<'b, 'h> Diff<'b, 'h> {
             }
             return Some(Ok(b.add(&parts)));
         }
+        // a held d without a variable: its operand was not visited (held above), so no chain rule through it
+        if name == "d" && args.len() < 2 {
+            return Some(Err(Halt::Unsupported));
+        }
         if name != "sum" && name != "product" && name != "d" || args.len() < 2 {
             return None;
         }

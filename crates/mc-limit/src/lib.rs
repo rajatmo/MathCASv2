@@ -1433,6 +1433,18 @@ impl Native for LimitFn {
             if goal || listed {
                 return Ok(Reply::Decline);
             }
+            // a list (a table of functions): the leading term of each entry
+            if let Some(items) = args.first().and_then(|&f| args_of(&b, f, b.hd.list)) {
+                let mapped: Vec<T<'h>> = items
+                    .iter()
+                    .map(|&f| {
+                        let mut call = vec![f];
+                        call.extend_from_slice(&args[1..]);
+                        b.call(name, &call)
+                    })
+                    .collect();
+                return Ok(Reply::Again(h.call(b.hd.list, &mapped)));
+            }
         }
         let (args, direction, toward) = match options(&b, name, args) {
             Ok(v) => v,

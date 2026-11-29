@@ -10,6 +10,9 @@
 # Details
 
 #% item
+# `series(fox_h(..., z), z, inf, n)` and `asymptotic` with n >= 1 and alpha = sum A (first n) - sum A (others) + sum B (first m) - sum B (others) > 0: the residues at the poles of Gamma(1 - a_j - A_j s), valid for |ph z| < alpha pi/2 (Braaksma 1964).
+
+#% item
 # `H(z)` is the Mellin-Barnes integral of `prod gamma(b_j + B_j s) prod gamma(1 - a_j - A_j s)/(prod gamma(1 - b_j - B_j s) prod gamma(a_j + A_j s)) z^(-s)` over `s` (j up to m and n in the numerator, the rest in the denominator).
 
 #% item

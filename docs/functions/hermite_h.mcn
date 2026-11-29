@@ -10,6 +10,9 @@
 # Details
 
 #% item
+# `series(hermite_h(nu, x), x, inf, n)` for a degree that is not a nonnegative integer holds for |ph x| < 3 pi/4 (DLMF 12.7.14 with 13.7.3).
+
+#% item
 # At a non-negative integer degree the polynomial is expanded in its argument; for a number argument the value is exact for exact numbers and a machine number for machine numbers.
 
 #% item

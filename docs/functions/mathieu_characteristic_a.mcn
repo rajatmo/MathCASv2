@@ -10,6 +10,9 @@
 # Details
 
 #% item
+# `series(mathieu_characteristic_a(r, q), q, inf, n)` for real r: -2q + 2 s q^(1/2) - (s^2 + 1)/8 - ... with s = 2 floor(|r|) + 1 (DLMF 28.8.1, extended to q^-6 by the perturbation series about the minimum of the potential), for q -> +inf along the real axis.
+
+#% item
 # At an integer `r >= 0` the even solution is periodic (period `pi` for even `r`, `2 pi` for odd `r`); for other real `r` the value has characteristic exponent `r`, `cos(pi r) = w_I(pi; a, q)` (DLMF 28.2.16), continuous in `r` with `a_r(0) = r^2`; `a_(-r) = a_r`.
 
 #% item

@@ -10,6 +10,9 @@
 # Details
 
 #% item
+# `series(barnes_g(x), x, inf, n)`: the expansion from DLMF 5.17.5 and Stirling's series, valid for |ph x| < pi.
+
+#% item
 # `G` is entire, with zeros at 0, -1, -2, ... (DLMF 5.17). At positive integers it is the superfactorial: `G(n + 2) = 1!*2!*...*n!`.
 
 #% item

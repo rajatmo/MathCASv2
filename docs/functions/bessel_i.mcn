@@ -10,6 +10,9 @@
 # Details
 
 #% item
+# `series(bessel_i(nu, x), x, inf, n)` holds for |ph x| < pi/2 only (DLMF 10.40.1); `series(..., x, -inf, n)` uses I_nu(x) = e^(i nu pi) I_nu(-x) (DLMF 10.34.1).
+
+#% item
 # `I_nu(x)` solves the modified Bessel equation `x^2 y'' + x y' - (x^2 + nu^2) y = 0` and is regular at 0 (DLMF 10.25.2); it grows like `exp(x)/sqrt(2*pi*x)`.
 
 #% item

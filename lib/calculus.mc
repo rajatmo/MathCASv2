@@ -1273,6 +1273,34 @@ fn calc_sc_pull(v) = if is_atom(v) or not (head(v) === mul) then v else {
     }
   }
 rule series_coefficient(f_, [x_, x0_, n_]) := calc_sc_tidy(calc_sc_sym(if x0 === 0 then f else rewrite(f, x -> x + x0), x, n), element(n, integers)) when is_symbol(x) and is_symbol(n) and is_numeric(x0) and not (x0 === inf) and not (calc_sc_sym(if x0 === 0 then f else rewrite(f, x -> x + x0), x, n) === null)
+# exp(r) with r rational in x and analytic at 0: f = exp(r) satisfies Q f' = P f for r' = P/Q (polynomials), so the
+# coefficients c_j of f satisfy sum_i q_i (j + 1 - i) c_(j+1-i) = sum_i p_i c_(j-i) at every order j >= 0: with
+# D = max(deg Q - 1, deg P) the recurrence sum_(o=0..D+1) (q_(D+1-o) (n + o) - p_(D-o)) y(n + o) = 0 of order D + 1, whose
+# leading coefficient q_0 (n + D + 1) is not 0 (Q(0) != 0), with the initial values c_0 ... c_D: the holonomic description
+# of f (Stanley, Differentiably finite power series, European J. Combin. 1 (1980) 175-188) as a difference_root. When r is
+# even, f = G(x^2) and the coefficient of x^n is that of G at n/2 for even n, 0 for odd n
+fn calc_sc_exparg(f) = if is_atom(f) then null else if head(f) === pow and f[1] === e then f[2] else if head(f) === exp then f[1] else null
+fn calc_sc_exprat(f, x, n) = {
+  let r0 = calc_sc_exparg(f)
+  if r0 === null or free_of(r0, x) then null else {
+    let r = together(r0)
+    if not (is_polynomial(numerator(r), x) and is_polynomial(denominator(r), x)) or rewrite(denominator(r), x -> 0) == 0 then null else {
+      let even = together(r - rewrite(r, x -> -x)) === 0
+      let v = if even then calc_sc_ht else x
+      let g = if even then together(rewrite(r, x -> calc_sc_ht^(1/2))) else r
+      let dg = together(d(g, v))
+      let p = coefficient_list(expand(numerator(dg)), v)
+      let q = coefficient_list(expand(denominator(dg)), v)
+      let cf = (l, i) => if i < 0 or i >= length(l) then 0 else l[i + 1]
+      let dd = max(length(q) - 2, length(p) - 1)
+      let eq = calc_total(map(o => expand(cf(q, dd + 1 - o)*(FormalN + o) - cf(p, dd - o))*FormalY(FormalN + o), range(0, dd + 1))) == 0
+      let ivs = map(j => FormalY(j) == series_coefficient(exp(g), [v, 0, j]), range(0, dd))
+      let dr = cb_lambda([FormalY, FormalN], join([eq], ivs))
+      if even then piecewise([[difference_root(dr)(n/2), mod(n, 2) == 0 and n >= 0]], 0) else piecewise([[difference_root(dr)(n), n >= 0]], 0)
+    }
+  }
+}
+rule series_coefficient(f_, [x_, x0_, n_]) := calc_sc_exprat(f, x, n) when is_symbol(x) and is_symbol(n) and x0 === 0 and calc_sc_sym(f, x, n) === null and not (calc_sc_exprat(f, x, n) === null)
 # method: the general term derived here is the same for every method; the option is accepted and has no effect
 rule series_coefficient(f_, [x_, x0_, n_], options(method -> mm_)) := series_coefficient(f, [x, x0, n]) when is_symbol(n)
 # several variables in turn, an order symbolic: the coefficient in the first, then in the others (its conditions are
@@ -3602,13 +3630,20 @@ fn calc_asy_part(t, x, x0) = {
 }
 fn calc_asy_osc(f, x, x0, n) = if n > 6 then null else {
   let s = series(f, x, x0, n)
-  if not free_of(s, series) or is_atom(s) or not (head(s) === add) then null else {
-    let parts = map(t => calc_asy_part(t, x, x0), calc_terms(s))
+  # (one term: a power or other factor times a series, as the library's expansions of special functions at infinity
+  # come out, whose leading term is that factor times the series' leading term)
+  if not free_of(s, series) or is_atom(s) or not (head(s) === add or head(s) === mul) then null else {
+    let parts = map(t => calc_asy_part(t, x, x0), if head(s) === add then calc_terms(s) else [s])
     if some(parts, p => p === null) then null
     else if some(parts, p => p === 0) then calc_asy_osc(f, x, x0, n + 1)
     else calc_total(parts)
   }
 }
+# the Coulomb F at +inf: F = P sin(theta) + Q cos(theta) with P = 1 + eta/(2 rho) + ..., Q = (l (l + 1) + eta^2)/(2 rho)
+# + ... (DLMF 33.11.1-4); the leading term of each part would keep Q's 1/rho term but not P's, so only the leading
+# order sin(theta) is given (theta = rho - eta log(2 rho) - l pi/2 + arg Gamma(1 + l + i eta), DLMF 33.2.9-10)
+fn calc_asy_coulomb(l, eta, x) = sin(x - eta*log(2*x) - l*pi/2 + (log_gamma(1 + l + im*eta) - log_gamma(1 + l - im*eta))/(2*im))
+rule asymptotic(f_, s_) := calc_asy_coulomb(f[1], f[2], s[1]) when is_match(s, _ -> _) and is_symbol(s[1]) and s[2] === inf and not is_atom(f) and head(f) === coulomb_f and length(f) == 3 and f[3] === s[1] and free_of([f[1], f[2]], s[1])
 rule asymptotic(f_, s_) := calc_asy_osc(f, s[1], s[2], 0) when is_match(s, _ -> _) and is_symbol(s[1]) and (s[2] === inf or s[2] === -inf) and not (calc_asy_osc(f, s[1], s[2], 0) === null)
 
 # an unevaluated integral: asymptotic_integrate of it (an antiderivative without closed form at a finite point by its
@@ -6926,3 +6961,148 @@ fn calc_bil(f, k) = {
   else null
 }
 rule sum(f_, sp_) := calc_bil(f, sp[1]) when is_list(sp) and length(sp) == 3 and is_symbol(sp[1]) and sp[2] === -inf and sp[3] === inf and not (calc_bil(f, sp[1]) === null)
+
+# --- holonomic closure: right-hand sides removed by their annihilators, derivatives in a parameter ---
+# (Stanley, "Differentiably finite power series", Europ. J. Combin. 1 (1980), theorem 2.3; Kauers and Paule, The
+# Concrete Tetrahedron (2011), chapter 7: a sum of holonomic functions is annihilated by the composition of their
+# operators.)
+#
+# A right-hand side that is not a polynomial in the variable is removed: for differential_root, c + L y == 0 with
+# B c = 0 for B = D^s + q_(s-1) D^(s-1) + ... + q_0 with constant coefficients (the least s <= 4) gives the
+# homogeneous B L y == 0 of order r + s, its values y^(k)(p), k < r + s, from the equation itself; for
+# difference_root, c + L y == 0 with c a hypergeometric or C-finite sequence (difference_root_reduce's recurrence
+# B) gives B L y == 0, the values after the given ones from the recurrence. A polynomial right-hand side stays.
+
+# the coefficients [q_0, ..., q_(s-1)] with c^(s) + sum q_j c^(j) == 0 identically, or null: the terms of the
+# expanded exponential form grouped by their factors in x, each group's coefficient 0
+fn calc_hol_dd(e, x, j) = if j === 0 then e else d(e, [x, j])
+fn calc_hol_xpart(t, x) = fold((u, v) => u*v, 1, select(calc_factors(t), u => not free_of(u, x)))
+fn calc_hol_ann_s(c, x, s) = {
+  let qs = map(j => calc_hol_q(j), range(0, s - 1))
+  let ex = expand(trig_to_exp(calc_hol_dd(c, x, s) + calc_total(map(j => qs[j + 1]*calc_hol_dd(c, x, j), range(0, s - 1)))))
+  let ts = if head(ex) === add then apply(list, ex) else [ex]
+  let parts = unique(map(t => calc_hol_xpart(t, x), ts))
+  let eqs = map(p => expand(calc_total(map(t => t/p, select(ts, t => calc_hol_xpart(t, x) === p)))) == 0, parts)
+  let sol = if every(parts, p => not free_of(p, x)) then solve(eqs, qs) else []
+  let vals = if is_list(sol) and length(sol) >= 1 then map(simplify, rewrite(qs, sol[1])) else null
+  if vals === null or not free_of(vals, calc_hol_q) or not free_of(vals, x) then null else vals
+}
+fn calc_hol_ann(c, x) = fold((r, s) => if r === null then calc_hol_ann_s(c, x, s) else r, null, range(1, 4))
+fn calc_hol_dhom(f) = {
+  let s = calc_rt_parts(f)
+  let c = if s === null then 0 else s[1]
+  let q = if c === 0 or is_polynomial(c, FormalX) or not free_of(c, FormalY) then null else calc_hol_ann(c, FormalX)
+  if q === null then null else {
+    let r = length(s[2]) - 1
+    let m = length(q)
+    let ly = calc_total(map(k => s[2][k + 1]*calc_rt_y(2, k), range(0, r)))
+    let eq = expand(calc_hol_dd(ly, FormalX, m) + calc_total(map(j => q[j + 1]*calc_hol_dd(ly, FormalX, j), range(0, m - 1)))) == 0
+    let v = calc_rt_values(s, r + m - 1)
+    let ivs = map(k => calc_rt_y0(k, s[3]) == v[k + 1], range(0, r + m - 1))
+    differential_root(rewrite(to_expression("(FormalY, FormalX) => calc_rt_b"), calc_rt_b -> prepend(ivs, eq)))
+  }
+}
+rule differential_root(f_) := calc_hol_dhom(f) when head(f) === `fn` and not (calc_hol_dhom(f) === null)
+# the recurrence [c0, cs, js] and the sorted points of the initial values of a difference_root, or null
+fn calc_hol_rparts(f) = {
+  let eqs = f(FormalY, FormalN)
+  let q = if is_list(eqs) and length(eqs) >= 2 then calc_rt_eq(eqs[1], 1) else null
+  let keys = if q === null then [] else map(e => calc_rt_iv(e, 1), rest(eqs))
+  if q === null or some(keys, u => u === null) or not every(keys, u => is_integer(u[1])) then null else [q, sort(map(u => u[1], keys))]
+}
+fn calc_hol_rhom(f) = {
+  let pr = calc_hol_rparts(f)
+  let c = if pr === null then 0 else pr[1][1]
+  let bc = if c === 0 or is_polynomial(c, FormalN) or not free_of(c, FormalY) then null else cb_drr(c, FormalN, false)
+  let bq = if bc === null or is_atom(bc) or not (head(bc) === difference_root) then null else calc_rt_eq(bc[1](FormalY, FormalN)[1], 1)
+  if bq === null or not (bq[1] === 0) then null else {
+    let q = pr[1]
+    let ly = calc_total(map(i => q[2][i]*FormalY(FormalN + q[3][i]), range(length(q[3]))))
+    let bly = calc_total(map(i => bq[2][i]*rewrite(ly, FormalN -> FormalN + bq[3][i]), range(length(bq[3]))))
+    let pts = pr[2]
+    let s = max(bq[3]) - min(bq[3])
+    let last = pts[length(pts)]
+    let vals = map(k => calc_dr_value(f, k), range(last + 1, last + s))
+    if some(vals, v => v === null) then null else {
+      let more = map(i => FormalY(last + i) == vals[i], range(s))
+      difference_root(rewrite(to_expression("(FormalY, FormalN) => calc_rt_b"), calc_rt_b -> prepend(join(rest(f(FormalY, FormalN)), more), expand(bly) == 0)))
+    }
+  }
+}
+rule difference_root(f_) := calc_hol_rhom(f) when head(f) === `fn` and not (calc_hol_rhom(f) === null)
+
+# The derivative g = dy/dt of y = differential_root(f)(x) in a parameter t of its equation or values: from
+# c + sum a_k y^(k) == 0, L g + u == 0 with u = c_t + sum (a_k)_t y^(k). Every derivative of u is reduced by the
+# equation to w_i = sum beta_(i,k) y^(k) (k < r) + gamma_i; the first m with mu_0 w_0 + ... + mu_m w_m free of y
+# (a null vector of the beta columns, m <= r) gives sum mu_i (L g)^(i) + sum mu_i gamma_i == 0, of order r + m. The
+# values g^(k)(p) are the t-derivatives of the given ones (k < r) and then (L g)^(i)(p) = -u^(i)(p).
+# the vector [beta_0, ..., beta_(r-1), gamma] of y^(r) and of the derivative of a vector w
+fn calc_hol_yr(c, a) = {
+  let r = length(a) - 1
+  append(map(k => together(-a[k + 1]/a[r + 1]), range(0, r - 1)), together(-c/a[r + 1]))
+}
+fn calc_hol_dv(w, yr) = {
+  let r = length(w) - 1
+  append(map(i => together(d(w[i], FormalX) + (if i >= 2 then w[i - 1] else 0) + w[r]*yr[i]), range(r)), together(d(w[r + 1], FormalX) + w[r]*yr[r + 1]))
+}
+fn calc_hol_mu(ws, r) = {
+  let m = transpose(map(w => take(w, r), ws))
+  let ns = if length(ws) == 1 then (if every(flatten(m), u => simplify(u) === 0) then [[1]] else []) else null_space(m)
+  if is_list(ns) and length(ns) >= 1 then ns[1] else null
+}
+fn calc_hol_mfound(m, mu) = if mu === null then null else [m, mu]
+fn calc_hol_dpar(f, t) = {
+  let s = calc_rt_parts(f)
+  if s === null or not free_of(s[3], t) then null else {
+    let c = s[1]
+    let a = s[2]
+    let p = s[3]
+    let r = length(a) - 1
+    let yr = calc_hol_yr(c, a)
+    let base = append(map(k => d(a[k + 1], t), range(0, r - 1)), d(c, t))
+    let w0 = map(i => together(base[i] + d(a[r + 1], t)*yr[i]), range(r + 1))
+    let ws = fold((l, i) => append(l, calc_hol_dv(l[length(l)], yr)), [w0], range(r))
+    let found = fold((acc, m) => if acc === null then calc_hol_mfound(m, calc_hol_mu(take(ws, m + 1), r)) else acc, null, range(0, r))
+    if found === null then null else calc_hol_dmake(s, t, ws, found[1], found[2])
+  }
+}
+fn calc_hol_dmake(s, t, ws, m, mu) = {
+  let a = s[2]
+  let p = s[3]
+  let r = length(a) - 1
+  let lg = calc_total(map(k => a[k + 1]*calc_rt_y(2, k), range(0, r)))
+  let eq = expand(numerator(together(calc_total(map(i => mu[i + 1]*calc_hol_dd(lg, FormalX, i), range(0, m))) + calc_total(map(i => mu[i + 1]*ws[i + 1][r + 1], range(0, m)))))) == 0
+  # u^(i)(p) from the values of y at p
+  let up = map(i => simplify(rewrite(calc_total(map(k => ws[i + 1][k + 1]*s[4][k + 1], range(0, r - 1))) + ws[i + 1][r + 1], FormalX -> p)), range(0, m))
+  let g0 = map(k => simplify(d(s[4][k + 1], t)), range(0, r - 1))
+  let gv = fold((v, i) => append(v, simplify((-up[i + 1] - calc_total(map(k => calc_total(map(l => if k == r and l == i then 0 else binomial(i, l)*calc_rt_at(calc_hol_dd(a[k + 1], FormalX, i - l), p)*v[k + l + 1], range(0, i))), range(0, r))))/calc_rt_at(a[r + 1], p))), g0, range(0, m - 1))
+  let ivs = map(k => calc_rt_y0(k, p) == gv[k + 1], range(0, r + m - 1))
+  differential_root(rewrite(to_expression("(FormalY, FormalX) => calc_rt_b"), calc_rt_b -> prepend(ivs, eq)))
+}
+fn calc_hol_papp(e, t) = calc_rt_app(e, e[1]) and is_symbol(t) and not (e[1] === t) and free_of(e[1], t) and not free_of(head(e)[1], t)
+rule d(e_, t_) := calc_hol_dpar(head(e)[1], t)(e[1]) when not is_atom(e) and not is_list(t) and calc_hol_papp(e, t) and not (calc_hol_dpar(head(e)[1], t) === null)
+rule d(e_, sp_) := fold((u, j) => d(u, sp[1]), e, range(sp[2])) when not is_atom(e) and is_list(sp) and length(sp) == 2 and is_integer(sp[2]) and sp[2] >= 1 and calc_hol_papp(e, sp[1])
+
+# The indefinite sum S(k) = sum(t, k) of a hypergeometric t (ratio r = t(k + 1)/t(k) rational) that Gosper's
+# algorithm leaves without a closed form: S(k + 1) - S(k) = t(k) and t(k + 1) = r t(k) give
+# den(k) S(k + 2) - (den(k) + num(k)) S(k + 1) + num(k) S(k) == 0 (r = num/den), with S(k0) = 0, S(k0 + 1) = t(k0)
+# at the first integer k0 <= 0 below which t is not defined (S(k) = sum of t(j) for k0 <= j < k), k0 >= -20.
+fn calc_hol_isum(t, k) = {
+  let r = together(simplify(function_expand(rewrite(t, k -> k + 1)/t)))
+  let num = expand(numerator(r))
+  let den = expand(denominator(r))
+  let ok = not free_of(r, k) and is_polynomial(num, k) and is_polynomial(den, k) and not is_polynomial(t, k) and not (num === 0)
+  let k0 = if ok then calc_hol_start(t, k, 0) else 0
+  let t0 = if ok then simplify(rewrite(t, k -> k0)) else null
+  if not ok or not is_numeric(t0) or t0 === complex_infinity or t0 === indeterminate or some(range(k0, k0 + 40), j => rewrite(den, k -> j) == 0) then null else {
+    let n = FormalN
+    let eq = expand(rewrite(den, k -> n)*FormalY(n + 2) - rewrite(den + num, k -> n)*FormalY(n + 1) + rewrite(num, k -> n)*FormalY(n)) == 0
+    difference_root(rewrite(to_expression("(FormalY, FormalN) => calc_rt_b"), calc_rt_b -> [eq, FormalY(k0) == 0, FormalY(k0 + 1) == t0]))
+  }
+}
+fn calc_hol_start(t, k, j) = {
+  let v = if j <= -20 then null else n(rewrite(t, k -> j - 1))
+  if v === null or not is_number(v) or v === complex_infinity or v === indeterminate or not free_of(v, inf) then j else if not (abs(v) < 10.0^300) or v == 0 then j else calc_hol_start(t, k, j - 1)
+}
+rule sum(t_, k_) := calc_hol_isum(t, k)(k) when is_symbol(k) and not (k === inf) and not free_of(t, k) and not (calc_hol_isum(t, k) === null)
+rule d(e_, v1_, v2_) := d(d(e, v1), v2) when not is_atom(e) and not is_list(v1) and calc_hol_papp(e, v2) or not is_atom(e) and not is_list(v2) and calc_hol_papp(e, v1)

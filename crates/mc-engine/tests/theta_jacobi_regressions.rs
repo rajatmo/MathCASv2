@@ -276,8 +276,9 @@ fn bilateral_series_derivative_and_its_value_at_zero() {
     let d2 = cx(&ev("n(rewrite(d(bilateral_hypergeometric_pfq([], [3, 5/2], z), z), z -> 7/10), 20)"));
     let f2 = cx(&ev("h = (t => bilateral_hypergeometric_pfq([], [3, 5/2], t)); n((h(7/10 + 1/10^8) - h(7/10 - 1/10^8))/(2/10^8), 20)"));
     close(d2, f2, 1e-9, "bilateral 0/2");
-    // no power series at 0 (terms in z^-k)
-    assert!(ev("series(bilateral_hypergeometric_pfq([1 / 2, 3 / 4], [1 / 4, 1 / 3], z), z, 0, 1)").starts_with("series("));
+    // at 0 an expansion in powers (-1/z)^(-3/4), (-1/z)^(-2/3) (the n < 0 half continued), not a power series
+    let s = ev("series(bilateral_hypergeometric_pfq([1 / 2, 3 / 4], [1 / 4, 1 / 3], z), z, 0, 1)");
+    assert!(!s.starts_with("series(") && s.contains("3/4") && s.contains("2/3") && s.contains("gamma(-1/12)"), "{s}");
 }
 
 #[test]

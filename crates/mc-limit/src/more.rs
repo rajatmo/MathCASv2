@@ -389,7 +389,11 @@ pub(crate) fn asymptotic<'h>(
     }
     let dx = b.mul(&[b.int(side), b.sub(x, a)]);
     for n in [2i64, 6, 14] {
-        let Some(ex) = mc_poly::expansion(cx, stop, g, t, n, true, None)? else { return Ok(None) };
+        let Some(ex) = mc_poly::expansion(cx, stop, g, t, n, true, None)? else {
+            // the series kernels have no expansion (a special function at a pole or a branch point of the lattice):
+            // the `series` function, whose library fallback knows more expansions, gives the leading term
+            return series_leading(cx, b, g, t, dx);
+        };
         for (i, &c) in ex.coeffs.iter().enumerate() {
             if c == b.zero() || is_failure(b, c) {
                 if is_failure(b, c) {
@@ -399,6 +403,37 @@ pub(crate) fn asymptotic<'h>(
             }
             let c = subst(cx, b, c, t, dx)?;
             let r = cx.eval(b.mul(&[c, b.pow(dx, b.rat(ex.val + i as i64, ex.den))]))?;
+            return Ok(Some(r));
+        }
+    }
+    Ok(None)
+}
+
+/// The first nonzero term of `series(g, t, 0, n)` (n = 2, 6, 14) when it is a `series_data(t, 0, [c_0, ...], nmin,
+/// nmax[, den])` (the term c_i t^((nmin + i)/den)), with t replaced by `dx`; `None` when `series` does not answer so.
+fn series_leading<'h>(cx: &mut NativeCx<'_, '_, 'h>, b: &Build<'h>, g: T<'h>, t: T<'h>, dx: T<'h>) -> Res<Option<T<'h>>> {
+    let h = b.heap();
+    let sd = h.sym("series_data");
+    for n in [2i64, 6, 14] {
+        let s = cx.eval(b.call("series", &[g, t, b.zero(), b.int(n)]))?;
+        let Some(parts) = args_of(b, s, sd) else { return Ok(None) };
+        let (cs, nmin, den) = match parts {
+            [_, _, cs, nmin, _] => (*cs, *nmin, 1),
+            [_, _, cs, nmin, _, den] => match h.view(*den) {
+                View::Int(d) if d > 0 => (*cs, *nmin, d),
+                _ => return Ok(None),
+            },
+            _ => return Ok(None),
+        };
+        let (Some(cs), View::Int(nmin)) = (args_of(b, cs, b.hd.list), h.view(nmin)) else { return Ok(None) };
+        for (i, &c) in cs.iter().enumerate() {
+            if c == b.zero() {
+                continue;
+            }
+            if is_failure(b, c) || !is_free(b, c, t) {
+                return Ok(None);
+            }
+            let r = cx.eval(b.mul(&[c, b.pow(dx, b.rat(nmin + i as i64, den))]))?;
             return Ok(Some(r));
         }
     }

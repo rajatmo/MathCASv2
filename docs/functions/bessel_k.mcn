@@ -10,6 +10,9 @@
 # Details
 
 #% item
+# `series(bessel_k(nu, x), x, inf, n)` holds for |ph x| < 3 pi/2 (DLMF 10.40.2); `series(..., x, -inf, n)` uses K_nu(x) = e^(-i nu pi) K_nu(-x) - i pi I_nu(-x) (DLMF 10.34.2), whose growing part comes from I.
+
+#% item
 # `K_nu(x)` solves the modified Bessel equation and decays like `sqrt(pi/(2*x))*exp(-x)` (DLMF 10.25.3); it is defined for `x > 0` and singular at 0.
 
 #% item

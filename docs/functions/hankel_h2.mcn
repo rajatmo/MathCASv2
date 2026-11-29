@@ -10,6 +10,9 @@
 # Details
 
 #% item
+# `series(hankel_h2(nu, x), x, inf, n)` holds for -2 pi < ph x < pi (DLMF 10.17.6), not on the negative axis; there `series(..., x, -inf, n)` uses H2_nu(x) = e^(i nu pi) H1_nu(-x) + 2 cos(nu pi) H2_nu(-x).
+
+#% item
 # Numerical values for numeric arguments.
 
 #% section

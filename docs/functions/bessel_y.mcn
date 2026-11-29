@@ -10,6 +10,9 @@
 # Details
 
 #% item
+# `series(bessel_y(nu, x), x, inf, n)` is Hankel's expansion, valid for |ph x| < pi (DLMF 10.17.4); `series(..., x, -inf, n)` uses Y_nu(x) = e^(-i nu pi) Y_nu(-x) + 2 i cos(nu pi) J_nu(-x) (DLMF 10.11.2).
+
+#% item
 # `Y_nu(x)` is the solution of Bessel's equation that is singular at 0 (DLMF 10.2.3), defined for `x > 0`; it oscillates with decreasing amplitude for large `x`.
 
 #% item

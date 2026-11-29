@@ -10,6 +10,9 @@
 //! - **polynomial coefficients**: the hypergeometric solutions by Petkovšek's Hyper (a full basis is required) and
 //!   the particular solution as above.
 //!
+//! A linear recurrence with no closed-form solution and as many initial values (links `a(0) == a(1)` resolved)
+//! as its order is answered by `r_solve` with the `difference_root` it defines.
+//!
 //! Initial values fix the constants (`solve`). Every solution is substituted back into the recurrence at several
 //! integers, with the constants and parameters given rational values, before it is returned. With a target
 //! `a(5)` (or a list of such), `r_solve_value` iterates the recurrence from the initial values instead, which
@@ -95,6 +98,7 @@ fn problem<'h>(sx: &mut Sx<'_, '_, '_, 'h>, eqs: T<'h>, a: T<'h>, n: T<'h>) -> R
     flatten(sx, eqs, &mut all);
     let mut rec = None;
     let mut inits = vec![];
+    let mut links = vec![];
     for e in all {
         let View::App { head, args: &[l, r] } = h.view(e) else { return Ok(None) };
         if head != sx.sym("equal") {
@@ -113,9 +117,37 @@ fn problem<'h>(sx: &mut Sx<'_, '_, '_, 'h>, eqs: T<'h>, a: T<'h>, n: T<'h>) -> R
             let (k, v) = match (h.view(l), h.view(r)) {
                 (View::App { head: hl, args: &[k] }, _) if hl == a && sx.free(r, a) => (k, r),
                 (_, View::App { head: hr, args: &[k] }) if hr == a && sx.free(l, a) => (k, l),
+                // a(0) == a(1): a link between two values, resolved below
+                (View::App { head: hl, args: &[k1] }, View::App { head: hr, args: &[k2] }) if hl == a && hr == a => {
+                    links.push((k1, k2));
+                    continue;
+                }
                 _ => return Ok(None),
             };
             inits.push((k, v));
+        }
+    }
+    // the linked values take the value of a known one (a(0) == a(1), a(1) == 1)
+    while !links.is_empty() {
+        let before = links.len();
+        links.retain(|&(k1, k2)| {
+            let v1 = inits.iter().find(|i| i.0 == k1).map(|i| i.1);
+            let v2 = inits.iter().find(|i| i.0 == k2).map(|i| i.1);
+            match (v1, v2) {
+                (Some(_), Some(_)) => false,
+                (Some(v), None) => {
+                    inits.push((k2, v));
+                    false
+                }
+                (None, Some(v)) => {
+                    inits.push((k1, v));
+                    false
+                }
+                (None, None) => true,
+            }
+        });
+        if links.len() == before {
+            return Ok(None);
         }
     }
     let (l, r, occ) = some!(rec);
@@ -179,7 +211,12 @@ pub fn r_solve<'h>(
     }
     let sols = match general(sx, &p, a, n, gen, m)? {
         Some(s) => s,
-        None => some!(quadratic(sx, &p, n, gen)?),
+        None => match quadratic(sx, &p, n, gen)? {
+            Some(s) => s,
+            // r_solve only: the library asks r_solve_value whether a closed form exists
+            None if !value => vec![some!(holonomic(sx, &p, n)?)],
+            None => return Ok(None),
+        },
     };
     let mut out = vec![];
     for s in sols {
@@ -201,6 +238,55 @@ pub fn r_solve<'h>(
     };
     let rules: Vec<T<'h>> = out.iter().map(|&s| sx.list(&[sx.rule(lhs, s)])).collect();
     Ok(Some(sx.list(&rules)))
+}
+
+/// A linear recurrence without a closed-form solution, with the values at as many consecutive integers as its
+/// order: the sequence the recurrence and the values define, `difference_root(...)(n)` (which writes the recurrence
+/// in its normal form; a right-hand side that is not a polynomial is removed by its annihilator there). Its terms
+/// come from the recurrence itself, so it is an answer, not the problem restated.
+fn holonomic<'h>(sx: &mut Sx<'_, '_, '_, 'h>, p: &Problem<'h>, n: T<'h>) -> Res<Option<T<'h>>> {
+    let h = sx.h();
+    let lo = some!(p.shifts.iter().map(|s| s.0).min());
+    let hi = some!(p.shifts.iter().map(|s| s.0).max());
+    let order = hi - lo;
+    if !(1..=MAX_ORDER).contains(&order) || p.inits.len() as i64 != order {
+        return Ok(None);
+    }
+    // linear: every coefficient free of the sequence
+    let terms: Vec<T<'h>> = p.shifts.iter().map(|s| s.1).collect();
+    for &t in &terms {
+        let k = sx.ev("d", &[p.diff, t])?;
+        if terms.iter().any(|&u| !sx.free(k, u)) {
+            return Ok(None);
+        }
+    }
+    // the values at consecutive integers
+    let mut ks = vec![];
+    for &(k, _) in &p.inits {
+        ks.push(some!(sx.as_int(k)));
+    }
+    ks.sort_unstable();
+    if ks.windows(2).any(|w| w[1] != w[0] + 1) {
+        return Ok(None);
+    }
+    let (fy, fnn) = (sx.sym("FormalY"), sx.sym("FormalN"));
+    let mut pairs = vec![];
+    for &(s, t) in &p.shifts {
+        let arg = sx.plus(fnn, s)?;
+        pairs.push((t, h.app(fy, &[arg])));
+    }
+    let diff = replace(sx, p.diff, &pairs);
+    let diff = sx.subst(diff, n, fnn)?;
+    let mut body = vec![sx.call("equal", &[diff, sx.int(0)])];
+    for &(k, v) in &p.inits {
+        body.push(sx.call("equal", &[h.app(fy, &[k]), v]));
+    }
+    let f = sx.call("fn", &[sx.list(&[fy, fnn]), sx.list(&body)]);
+    let root = sx.ev("difference_root", &[f])?;
+    if !matches!(h.view(root), View::App { head, .. } if head == sx.sym("difference_root")) {
+        return Ok(None);
+    }
+    Ok(Some(h.app(root, &[n])))
 }
 
 impl<'h> Sx<'_, '_, '_, 'h> {

@@ -10,6 +10,9 @@
 # Details
 
 #% item
+# `series(pochhammer(x, a), x, inf, n)` is Stirling's series of the quotient Gamma(x + a)/Gamma(x), valid for |ph x| < pi (DLMF 5.11.13); on the negative axis `series(..., x, -inf, n)` gives sin(pi x)/sin(pi (x + a)) times the series of Gamma(1 - x)/Gamma(1 - x - a) (the reflection formula, DLMF 5.5.3), which holds between the poles.
+
+#% item
 # For integer n it is the product; negative n give 1/((a - 1) ... (a + n)).
 
 #% item

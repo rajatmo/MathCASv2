@@ -11,6 +11,10 @@
 //! - Legendre: `(1 - x^2) y'' - 2 x y' + nu (nu + 1) y = 0`: `legendre_p(nu, x)`, `legendre_q(nu, x)`.
 //! - Kummer: `x y'' + (b - x) y' - a y = 0`: `hypergeometric_1f1(a, b, x)`, `hypergeometric_u(a, b, x)`.
 //! - Hermite: `y'' - 2 x y' + 2 nu y = 0`: `hermite_h(nu, x)`, `hypergeometric_1f1(-nu/2, 1/2, x^2)`.
+//! - Coulomb: `y'' + (A + B/x + C/x^2) y = 0`: `coulomb_f`, `coulomb_g` (DLMF 33.2.1).
+//! - Mathieu in algebraic form: `2 x (x - 1) y'' + (2 x - 1) y' + (b + a x) y = 0` (`x = cos(v)^2` in DLMF 28.2.1).
+//! - Spheroidal: DLMF 30.2.1 with `lambda = spheroidal_eigenvalue(n, m, g)`: `spheroidal_ps`, `spheroidal_qs`.
+//! - Gauss after `t = A x^N` (any `N` free of x).
 //!
 //! Literature: F. Bowman, *Introduction to Bessel Functions* (1938), section 3.6; NIST DLMF chapters 9, 10, 13, 14,
 //! 15, 18.
@@ -48,7 +52,181 @@ pub(crate) fn basis<'h>(c: &mut Cx<'_, '_, '_, '_, 'h>, coefs: &[T<'h>], x: T<'h
     if let Some(v) = heun_confluent(c, p, q, x)? {
         return Ok(Some(v));
     }
-    hermite(c, p, q, x)
+    if let Some(v) = hermite(c, p, q, x)? {
+        return Ok(Some(v));
+    }
+    if let Some(v) = coulomb(c, p, q, x)? {
+        return Ok(Some(v));
+    }
+    if let Some(v) = mathieu_algebraic(c, coefs, x)? {
+        return Ok(Some(v));
+    }
+    if let Some(v) = spheroidal(c, coefs, x)? {
+        return Ok(Some(v));
+    }
+    gauss_power(c, coefs, x)
+}
+
+/// `sqrt(t)` as `power_expand` writes it after `factor` (`sqrt((2 l + 1)^2)` is `2 l + 1`).
+fn root2<'h>(c: &mut Cx<'_, '_, '_, '_, 'h>, t: T<'h>) -> Res<T<'h>> {
+    let b = c.b;
+    let f = c.ev("factor", &[t])?;
+    let r = c.ev("power_expand", &[b.pow(f, b.rat(1, 2))])?;
+    c.simp(r)
+}
+
+/// Coulomb: `y'' + (A + B/x + C/x^2) y = 0` with `A`, `B` nonzero. With `rho = k x`, `k = sqrt(A)`, it is the
+/// Coulomb wave equation `w'' + (1 - 2 eta/rho - l (l + 1)/rho^2) w = 0` (DLMF 33.2.1) with `eta = -B/(2 k)` and
+/// `l (l + 1) = -C`: `coulomb_f(l, eta, k x)`, `coulomb_g(l, eta, k x)` (DLMF 33.2.4, 33.2.6). Without the `1/x` term
+/// it is Bessel's equation, matched before.
+fn coulomb<'h>(c: &mut Cx<'_, '_, '_, '_, 'h>, p: T<'h>, q: T<'h>, x: T<'h>) -> Res<Option<Vec<T<'h>>>> {
+    let b = c.b;
+    if p != b.zero() {
+        return Ok(None);
+    }
+    let qq = c.simp(b.mul(&[b.powi(x, 2), q]))?;
+    let Some(k) = poly_coefs(c, qq, x, 0, 2)? else { return Ok(None) };
+    let (cc, bb, aa) = (k[0], k[1], k[2]);
+    if c.is_zero(aa)? || c.is_zero(bb)? {
+        return Ok(None);
+    }
+    let kk = root2(c, aa)?;
+    let eta = c.simp(b.div(bb, b.mul(&[b.int(-2), kk])))?;
+    let s = root2(c, b.sub(b.one(), b.mul(&[b.int(4), cc])))?;
+    let l = c.simp(b.div(b.sub(s, b.one()), b.int(2)))?;
+    let rho = c.simp(b.mul(&[kk, x]))?;
+    Ok(Some(vec![c.ev("coulomb_f", &[l, eta, rho])?, c.ev("coulomb_g", &[l, eta, rho])?]))
+}
+
+/// Mathieu's equation in algebraic form: `2 x (x - 1) y'' + (2 x - 1) y' + (b + a x) y = 0` (up to a constant
+/// factor) is `w'' + (A - 2 q cos(2 v)) w = 0` (DLMF 28.2.1) under `x = cos(v)^2`: `d/dv = -sin(2 v) d/dx`,
+/// `sin(2 v)^2 = 4 x (1 - x)`, `cos(2 v) = 2 x - 1`, so `A = -2 b - a`, `q = a/2`: `mathieu_c(A, q, acos(sqrt(x)))`,
+/// `mathieu_s(A, q, acos(sqrt(x)))`.
+fn mathieu_algebraic<'h>(c: &mut Cx<'_, '_, '_, '_, 'h>, coefs: &[T<'h>], x: T<'h>) -> Res<Option<Vec<T<'h>>>> {
+    let b = c.b;
+    let form = b.mul(&[b.int(2), x, b.sub(x, b.one())]);
+    let Some((c1, c0)) = scaled(c, coefs, form, x)? else { return Ok(None) };
+    if !c.is_zero(b.sub(c1, b.sub(b.mul(&[b.int(2), x]), b.one())))? {
+        return Ok(None);
+    }
+    let Some((b0, a)) = linear_in(c, c0, x)? else { return Ok(None) };
+    if c.is_zero(a)? {
+        return Ok(None);
+    }
+    let aa = c.simp(b.sub(b.mul(&[b.int(-2), b0]), a))?;
+    let q = c.simp(b.mul(&[b.rat(1, 2), a]))?;
+    let v = b.call("acos", &[b.pow(x, b.rat(1, 2))]);
+    Ok(Some(vec![c.ev("mathieu_c", &[aa, q, v])?, c.ev("mathieu_s", &[aa, q, v])?]))
+}
+
+/// The spheroidal equation `(1 - x^2) y'' - 2 x y' + (lambda + g^2 (1 - x^2) - m^2/(1 - x^2)) y = 0` (DLMF 30.2.1)
+/// with `lambda = spheroidal_eigenvalue(n, m, g)`: `spheroidal_ps(n, m, g, x)`, `spheroidal_qs(n, m, g, x)`
+/// (DLMF 30.4, 30.5). Other values of `lambda` have no solution in these functions.
+fn spheroidal<'h>(c: &mut Cx<'_, '_, '_, '_, 'h>, coefs: &[T<'h>], x: T<'h>) -> Res<Option<Vec<T<'h>>>> {
+    let b = c.b;
+    let w = b.sub(b.one(), b.powi(x, 2));
+    let Some((c1, c0)) = scaled(c, coefs, w, x)? else { return Ok(None) };
+    if !c.is_zero(b.add(&[c1, b.mul(&[b.int(2), x])]))? {
+        return Ok(None);
+    }
+    let e = c.together(b.mul(&[c0, w]))?;
+    let e = c.simp(e)?;
+    let Some(k) = poly_coefs(c, e, x, 0, 4)? else { return Ok(None) };
+    if !c.is_zero(k[1])? || !c.is_zero(k[3])? {
+        return Ok(None);
+    }
+    // k4 = g^2, k2 = -lambda - 2 g^2, k0 = lambda + g^2 - m^2
+    let lambda = c.simp(b.sub(b.neg(k[2]), b.mul(&[b.int(2), k[4]])))?;
+    let m2 = c.simp(b.neg(b.add(&[k[0], k[2], k[4]])))?;
+    let mut found = None;
+    let mut stack = vec![lambda];
+    while let Some(t) = stack.pop() {
+        if let Some(a) = args_of(b, t, "spheroidal_eigenvalue") {
+            if a.len() == 3 {
+                found = Some((a[0], a[1], a[2]));
+                break;
+            }
+        }
+        if let mc_api::View::App { args, .. } = b.heap().view(t) {
+            stack.extend_from_slice(args);
+        }
+    }
+    let Some((n, m, g)) = found else { return Ok(None) };
+    let ev = b.call("spheroidal_eigenvalue", &[n, m, g]);
+    if !c.is_zero(b.sub(lambda, ev))? || !c.is_zero(b.sub(m2, b.powi(m, 2)))? || !c.is_zero(b.sub(k[4], b.powi(g, 2)))? {
+        return Ok(None);
+    }
+    Ok(Some(vec![c.ev("spheroidal_ps", &[n, m, g, x])?, c.ev("spheroidal_qs", &[n, m, g, x])?]))
+}
+
+/// Gauss's equation after `t = A x^N`: `(1 - A x^N) y'' - (P + Q A x^N)/x y' + R A x^(N - 2) y = 0` (up to a
+/// constant factor; any `N` free of x, a symbol too). With `d/dx = (N t/x) d/dt` it becomes
+/// `t (1 - t) y_tt + (C - (a + b + 1) t) y_t - a b y = 0` with `C = (N - 1 - P)/N`, `a + b + 1 = (N - 1 + Q)/N`,
+/// `a b = -R/N^2` (DLMF 15.10.1): `hypergeometric_2f1(a, b, C, t)` and
+/// `t^(1 - C) hypergeometric_2f1(a - C + 1, b - C + 1, 2 - C, t)` (DLMF 15.10.11-12) for a `C` that is not an integer.
+fn gauss_power<'h>(c: &mut Cx<'_, '_, '_, '_, 'h>, coefs: &[T<'h>], x: T<'h>) -> Res<Option<Vec<T<'h>>>> {
+    let b = c.b;
+    let c2 = c.expand(coefs[2])?;
+    let ts = c.terms(c2);
+    let (k0, t1) = match ts.as_slice() {
+        [u, v] if is_free(b, *u, x) && !is_free(b, *v, x) => (*u, *v),
+        [v, u] if is_free(b, *u, x) && !is_free(b, *v, x) => (*u, *v),
+        _ => return Ok(None),
+    };
+    // t1 = k1 x^N
+    let dt = c.d(t1, x)?;
+    let n = c.simp(b.div(b.mul(&[x, dt]), t1))?;
+    if !is_free(b, n, x) || c.is_zero(n)? {
+        return Ok(None);
+    }
+    let xn = b.pow(x, n);
+    let k1 = c.simp(b.div(t1, xn))?;
+    if !is_free(b, k1, x) {
+        return Ok(None);
+    }
+    let a = c.simp(b.neg(b.div(k1, k0)))?;
+    let e1 = c.expand(b.div(b.mul(&[coefs[1], x]), k0))?;
+    let (mut u0, mut u1) = (vec![], vec![]);
+    for t in c.terms(e1) {
+        if is_free(b, t, x) {
+            u0.push(t);
+        } else {
+            u1.push(t);
+        }
+    }
+    let pp = c.simp(b.neg(b.add(&u0)))?;
+    let qa = c.simp(b.div(b.add(&u1), xn))?;
+    if !is_free(b, qa, x) {
+        return Ok(None);
+    }
+    let qq = c.simp(b.neg(b.div(qa, a)))?;
+    let r = c.simp(b.div(b.mul(&[coefs[0], b.powi(x, 2)]), b.mul(&[k0, a, xn])))?;
+    if !is_free(b, r, x) {
+        return Ok(None);
+    }
+    let cc = c.simp(b.div(b.sub(b.sub(n, b.one()), pp), n))?;
+    if matches!(b.heap().view(cc), mc_api::View::Int(_)) {
+        return Ok(None);
+    }
+    let sab = c.simp(b.div(b.sub(qq, b.one()), n))?;
+    let ab = c.simp(b.neg(b.div(r, b.powi(n, 2))))?;
+    let s = c.sym("d_solve·hgp");
+    let eq = c.equal(b.add(&[b.powi(s, 2), b.neg(b.mul(&[sab, s])), ab]), b.zero());
+    let Some(roots) = c.solve_for(eq, s)? else { return Ok(None) };
+    let (a1, b1) = match roots.as_slice() {
+        [a1, b1] => (*a1, *b1),
+        [a1] => (*a1, *a1),
+        _ => return Ok(None),
+    };
+    let t = c.simp(b.mul(&[a, xn]))?;
+    let y1 = c.ev("hypergeometric_2f1", &[a1, b1, cc, t])?;
+    let up = b.sub(b.one(), cc);
+    let a2 = c.simp(b.add(&[a1, up]))?;
+    let b2 = c.simp(b.add(&[b1, up]))?;
+    let c2 = c.simp(b.add(&[b.one(), up]))?;
+    let f2 = c.ev("hypergeometric_2f1", &[a2, b2, c2, t])?;
+    let y2 = c.eval(b.mul(&[b.pow(t, up), f2]))?;
+    Ok(Some(vec![y1, y2]))
 }
 
 /// Coefficients `[c0, ..., cn]` of `t * x^shift` as a polynomial of degree at most `n` in `x`, `None` when it is

@@ -13,6 +13,9 @@
 # Details
 
 #% item
+# `series(beta(a, x), x, inf, n)` is Stirling's series, valid for |ph x| < pi (DLMF 5.11.13); `series(..., x, -inf, n)` gives the form with sin(pi (x + a))/sin(pi x) of the reflection formula (DLMF 5.5.3).
+
+#% item
 # The complete function is DLMF 5.12.1, the incomplete one DLMF 8.17.1; `beta(1, a, b)` is `beta(a, b)`.
 
 #% item

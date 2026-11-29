@@ -10,6 +10,9 @@
 # Details
 
 #% item
+# `series(jacobi_epsilon(u, m), u, u0, n)` at a pole u0 = 2 s K(m) + (2 r + 1) i K(1 - m): by the quasi-periodicity (DLMF 22.16.iii) the Laurent series 1/(u - u0) + ... with the constant (2 r + 1) i (K' - E') + 2 s E.
+
+#% item
 # The definition is DLMF 22.16.14. `jacobi_epsilon(K(m), m)` is `E(m)`.
 
 #% item

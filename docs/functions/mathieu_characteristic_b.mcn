@@ -10,6 +10,9 @@
 # Details
 
 #% item
+# `series(mathieu_characteristic_b(r, q), q, inf, n)` for real r: the series of DLMF 28.8.1 with s = 2r - 1 for an integer r, s = 2 floor(|r|) + 1 otherwise, for q -> +inf along the real axis.
+
+#% item
 # For a real r that is not an integer it is the value with characteristic exponent r, which is also `mathieu_characteristic_a(r, q)`; `b_(-r) = b_r`, and b_0 does not exist (the call stays unevaluated).
 
 #% item

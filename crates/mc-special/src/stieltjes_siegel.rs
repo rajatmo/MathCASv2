@@ -234,6 +234,13 @@ fn siegel_theta<'h>(fx: &mut Fx<'_, '_, '_, 'h>, a: &[T<'h>]) -> R<'h> {
         }
         None => (vec![fx.int(0); g], vec![fx.int(0); g]),
     };
+    // a characteristic [0, nu2] is a shift of the argument: the sum over n of exp(pi i n.omega.n + 2 pi i n.(s + nu2))
+    if chars.is_some() && nu1.iter().all(|&t| fx.is_int(t, 0)) {
+        let shifted: Vec<T<'h>> = sv.iter().zip(&nu2).map(|(&p, &q)| fx.add(&[p, q])).collect();
+        let sl = fx.list(&shifted);
+        let call = fx.call("siegel_theta", &[om, sl]);
+        return Ok(Some(fx.eval(call)?));
+    }
     // all entries numbers, one inexact
     let mut flat: Vec<T<'h>> = m.iter().flatten().copied().collect();
     flat.extend(sv.iter().copied());

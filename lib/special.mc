@@ -30,19 +30,49 @@ fn ds_heads() = [sin_integral, sinh_integral, cos_integral, cosh_integral, exp_i
   bessel_j_zero, bessel_y_zero, erf, erfc, erfi, dawson_f, fresnel_c, fresnel_s, gamma_regularized, hankel_h1, hankel_h2,
   spherical_hankel_h1, spherical_hankel_h2, spherical_bessel_j, spherical_bessel_y, pochhammer, beta, subfactorial, hypergeometric_1f1, hypergeometric_1f1_regularized,
   laguerre_l, hermite_h, hypergeometric_0f1, hypergeometric_0f1_regularized, hypergeometric_2f1, hypergeometric_2f1_regularized,
-  beta_regularized, lerch_phi, fibonacci, lucas_l, lommel_s1, lommel_s2, lommel_t1, lommel_t2]
+  beta_regularized, lerch_phi, fibonacci, lucas_l, lommel_s1, lommel_s2, lommel_t1, lommel_t2, inverse_erfc, inverse_jacobi_dn,
+  inverse_jacobi_nd, mathieu_characteristic_b, hypergeometric_pfq, bilateral_hypergeometric_pfq, fox_h]
 fn ds_known(t) = not is_atom(t) and some(ds_heads(), f => f === head(t))
 
 rule ds_series(e_, x_, x0_, k_, opts___) := ds_series_at(e, x, x0, k)
 
-fn ds_series_at(e, x, x0, k) = {
+# at -inf: x = -t with t -> +inf, the expansions of the functions whose argument tends to -inf (the rules at -inf below:
+# the forms that hold on the negative axis), and t = -x again (the order terms O((-x)^-c), as the series kernels write
+# them at -inf)
+fn ds_series_at(e, x, x0, k) = if x0 === -inf then {
+  let r = ds_series_at(rewrite(e, x -> -ds_tneg), ds_tneg, inf, k)
+  if r === ds_none then ds_none else rewrite(r, ds_tneg -> -x)
+} else {
   let dep = select(union(cases(e, (ds_term_ when ds_known(ds_term)), [0, inf])), t => not free_of(t, x))
   let good = select(map(t => [t, ds_one(t, x, x0, k + 3)], dep), r => not (r[2] === ds_none))
   if length(good) == 0 then ds_none
+  # ds_final(v): v is the answer itself (an asymptotic form whose next terms are not powers of x), for e a constant
+  # multiple of the one function
+  else if some(good, r => not is_atom(r[2]) and head(r[2]) === ds_final) then {
+    let c = together(e/good[1][1])
+    if length(good) == 1 and free_of(c, x) then c*good[1][2][1] else ds_none
+  }
+  # ds_cond(t, c): the expansion t holds where c holds (a condition on the parameters): the answer is conditional on c
+  # unless the assumptions give c
+  else if some(good, r => not is_atom(r[2]) and head(r[2]) === ds_cond) then {
+    let cs = map(r => r[2][2], select(good, r => not is_atom(r[2]) and head(r[2]) === ds_cond))
+    let good2 = map(r => if not is_atom(r[2]) and head(r[2]) === ds_cond then [r[1], r[2][1]] else r, good)
+    let s = ds_series_log(rewrite(e, map(r => r[1] -> r[2], good2)), x, x0, k)
+    let c = fold((p, q) => p and q, true, cs)
+    if refine(c) === true then s else conditional_expression(s, c)
+  }
   else if some(good, r => not is_atom(r[2]) and head(r[2]) === ds_pieces) then {
     let c = together(e/good[1][1])
+    # the pieces whose factor is a constant or an integer power of x go into one series (so that their terms combine)
+    let ps = good[1][2][1]
+    let mono = p => free_of(p[1], x) or (is_integer(together(x*d(p[1], x)/p[1])) and free_of(together(x*d(p[1], x)/p[1]), x))
+    let ms = select(ps, mono)
+    let os = select(ps, p => not mono(p))
+    # (beside other pieces each series is written as terms plus an order term, so that normal reaches every part)
+    let pl = if length(os) == 0 then (v => v) else ds_plain
     if length(good) == 1 and free_of(c, x) then
-      c*ds_total(map(p => p[1]*series(p[2], x, x0, ds_pord(p, k)), good[1][2][1]))
+      c*((if length(ms) == 0 then 0 else if length(ms) == 1 then ms[1][1]*pl(series(ms[1][2], x, x0, ds_pord(ms[1], k))) else pl(series(ds_total(map(p => p[1]*p[2], ms)), x, x0, k))) +
+        ds_total(map(p => p[1]*ds_plain(series(p[2], x, x0, ds_pord(p, k))), os)))
     else ds_none
   } else {
     # ds_with(t, rules): an expansion t written with opaque constants, replaced by the rules after the series
@@ -51,6 +81,12 @@ fn ds_series_at(e, x, x0, k) = {
     let s = ds_series_log(rewrite(e, map(r => r[1] -> (if w(r) then r[2][1] else r[2]), good)), x, x0, k)
     if length(rules) == 0 then s else rewrite(ds_compact(s, x), rules)
   }
+}
+# a series_data at a finite point as its terms plus an order term, the form the expansions at infinity have (a factor
+# such as (-1/x)^a times a series_data is otherwise kept apart from it, and normal does not reach inside the product)
+fn ds_plain(s) = if is_atom(s) or not (head(s) === series_data) then s else {
+  let den = if length(s) >= 6 then s[6] else 1
+  normal(s) + O((s[1] - s[2])^(s[5]/den))
 }
 # a sum s with its terms free of order terms collected by the powers of x and each coefficient factored (the
 # expansions with opaque constants come out as long expanded sums)
@@ -86,7 +122,9 @@ fn ds_one(t, x, x0, k) = {
   if not (length(is) == 1) then ds_none
   else {
     let u = t[is[1]]
-    let u0 = if x0 === inf then (if u === x or limit(u, x -> inf) === inf then inf else ds_none)
+    # an argument tending to -inf (x0 = inf with u = -x after the substitution at -inf, or u -> -inf otherwise) has
+    # the rules at -inf: the forms that hold on the negative axis
+    let u0 = if x0 === inf then (if u === x or limit(u, x -> inf) === inf then inf else if u === -x or limit(u, x -> inf) === -inf then -inf else ds_none)
       else if x0 === -inf then ds_none else rewrite(u, x -> x0)
     if u0 === ds_none then ds_none
     else {
@@ -194,6 +232,24 @@ rule ds_at(lommel_s2(mu_, nu_, u_), 3, 0, k_) := {
 rule ds_at(lommel_t2(mu_, nu_, u_), 3, 0, k_) := {
   -lommel_t1(mu, nu, u) + ds_lommel_c(mu, nu)*(bessel_i(nu, u) + (sin(mu*pi) + sin(nu*pi))/pi*bessel_k(nu, u))
 } when is_numeric(mu) and is_numeric(nu) and ds_lommel_ok(mu, nu) and not is_integer((mu - nu + 1)/2) and not is_integer((mu + nu + 1)/2)
+# symbolic parameters: with Y_nu = (cos(nu pi) J_nu - J_-nu)/sin(nu pi) and K_nu = pi/2 (I_-nu - I_nu)/sin(nu pi) the
+# relations above become S = s + c/sin(nu pi) (cos((mu - nu) pi/2) J_-nu - cos((mu + nu) pi/2) J_nu) and
+# T = -t + c/(2 sin(nu pi)) ((sin(nu pi) - sin(mu pi)) I_nu + (sin(mu pi) + sin(nu pi)) I_-nu), three pieces u^(mu + 1),
+# u^nu and u^-nu times power series in u^2 (the order counts the powers of those series); for nu not an integer and
+# mu +- nu not a negative odd integer (where the forms have poles: there the limit of the parameters is the function)
+fn ds_bj_rel(nu, u, n, s) = ds_sum(j => s^j*(u/2)^(2*j)/(2^nu*factorial(j)*gamma(nu + j + 1)), 0, n)
+rule ds_at(lommel_s2(mu_, nu_, u_), 3, 0, k_) := {
+  let n = max(0, floor((k - 3)/2))
+  let c = ds_lommel_c(mu, nu)/sin(nu*pi)
+  ds_pieces([[u^(mu + 1), ds_lommel_rel(mu, nu, u, n, -1)], [u^(-nu), c*cos((mu - nu)*pi/2)*ds_bj_rel(-nu, u, n, -1)],
+    [u^nu, -c*cos((mu + nu)*pi/2)*ds_bj_rel(nu, u, n, -1)]])
+} when not (is_numeric(mu) and is_numeric(nu)) and not is_integer(nu)
+rule ds_at(lommel_t2(mu_, nu_, u_), 3, 0, k_) := {
+  let n = max(0, floor((k - 3)/2))
+  let c = ds_lommel_c(mu, nu)/(2*sin(nu*pi))
+  ds_pieces([[u^(mu + 1), -ds_lommel_rel(mu, nu, u, n, 1)], [u^nu, c*(sin(nu*pi) - sin(mu*pi))*ds_bj_rel(nu, u, n, 1)],
+    [u^(-nu), c*(sin(mu*pi) + sin(nu*pi))*ds_bj_rel(-nu, u, n, 1)]])
+} when not (is_numeric(mu) and is_numeric(nu)) and not is_integer(nu)
 
 # near 0: complete elliptic integrals (DLMF 19.5.1, 19.5.2), the nome (the series of q in
 # e = (1 - (1 - m)^(1/4))/(2 (1 + (1 - m)^(1/4))), DLMF 19.5.5 with OEIS A002103), theta functions in the nome
@@ -340,16 +396,16 @@ fn ds_ij1(v, m, p, q, u0) = {
   # the coefficient algebraic in v (sin(2 asin(v)) is 2 v sqrt(1 - v^2)) and as one fraction
   u0 - together(trig_expand(rewrite(r[2], ds_jz -> u0)/rewrite(d(r[1], ds_jz), ds_jz -> u0)))*m
 }
-rule ds_at(inverse_jacobi_sn(v_, m_), 2, 0, k_) := ds_ij1(v, m, 1, 4, asin(v)) when k == 4
-rule ds_at(inverse_jacobi_cn(v_, m_), 2, 0, k_) := ds_ij1(v, m, 2, 4, acos(v)) when k == 4
-rule ds_at(inverse_jacobi_cd(v_, m_), 2, 0, k_) := ds_ij1(v, m, 2, 3, acos(v)) when k == 4
-rule ds_at(inverse_jacobi_sd(v_, m_), 2, 0, k_) := ds_ij1(v, m, 1, 3, asin(v)) when k == 4
-rule ds_at(inverse_jacobi_dc(v_, m_), 2, 0, k_) := ds_ij1(v, m, 3, 2, asec(v)) when k == 4
-rule ds_at(inverse_jacobi_nc(v_, m_), 2, 0, k_) := ds_ij1(v, m, 4, 2, asec(v)) when k == 4
-rule ds_at(inverse_jacobi_sc(v_, m_), 2, 0, k_) := ds_ij1(v, m, 1, 2, atan(v)) when k == 4
-rule ds_at(inverse_jacobi_ns(v_, m_), 2, 0, k_) := ds_ij1(v, m, 4, 1, acsc(v)) when k == 4
-rule ds_at(inverse_jacobi_ds(v_, m_), 2, 0, k_) := ds_ij1(v, m, 3, 1, acsc(v)) when k == 4
-rule ds_at(inverse_jacobi_cs(v_, m_), 2, 0, k_) := ds_ij1(v, m, 2, 1, acot(v)) when k == 4
+rule ds_at(inverse_jacobi_sn(v_, m_), 2, 0, k_) := ds_ij1(v, m, 1, 4, asin(v)) when k <= 4
+rule ds_at(inverse_jacobi_cn(v_, m_), 2, 0, k_) := ds_ij1(v, m, 2, 4, acos(v)) when k <= 4
+rule ds_at(inverse_jacobi_cd(v_, m_), 2, 0, k_) := ds_ij1(v, m, 2, 3, acos(v)) when k <= 4
+rule ds_at(inverse_jacobi_sd(v_, m_), 2, 0, k_) := ds_ij1(v, m, 1, 3, asin(v)) when k <= 4
+rule ds_at(inverse_jacobi_dc(v_, m_), 2, 0, k_) := ds_ij1(v, m, 3, 2, asec(v)) when k <= 4
+rule ds_at(inverse_jacobi_nc(v_, m_), 2, 0, k_) := ds_ij1(v, m, 4, 2, asec(v)) when k <= 4
+rule ds_at(inverse_jacobi_sc(v_, m_), 2, 0, k_) := ds_ij1(v, m, 1, 2, atan(v)) when k <= 4
+rule ds_at(inverse_jacobi_ns(v_, m_), 2, 0, k_) := ds_ij1(v, m, 4, 1, acsc(v)) when k <= 4
+rule ds_at(inverse_jacobi_ds(v_, m_), 2, 0, k_) := ds_ij1(v, m, 3, 1, acsc(v)) when k <= 4
+rule ds_at(inverse_jacobi_cs(v_, m_), 2, 0, k_) := ds_ij1(v, m, 2, 1, acot(v)) when k <= 4
 
 # --- series: functions defined by a series, a differential equation or a known expansion in a parameter ---
 # the Taylor/Frobenius coefficients y_0 ... y_K at a point of the solution of A y'' + B y' + C y = 0, with the polynomials
@@ -559,27 +615,33 @@ rule ds_at(airy_bi_prime(u_), 1, inf, k_) := ds_pieces([[exp(2/3*u^(3/2)), u^(1/
 fn ds_hankel_a(nu, j) = ds_product(i => 4*nu^2 - (2*i - 1)^2, 1, j)/(factorial(j)*8^j)
 fn ds_hankel_p(nu, u, k) = ds_sum(j => (-1)^j*ds_hankel_a(nu, 2*j)*u^(-2*j), 0, floor(k/2) + 1)
 fn ds_hankel_q(nu, u, k) = ds_sum(j => (-1)^j*ds_hankel_a(nu, 2*j + 1)*u^(-2*j - 1), 0, floor(k/2) + 1)
-rule ds_at(bessel_j(nu_, u_), 2, inf, k_) := {
+# (the pieces as lists from functions of the order, so that a half-integer order, whose call would evaluate to its
+# closed form, is expanded too); sectors: J, Y |ph u| < pi, K |ph u| < 3 pi/2, I |ph u| < pi/2 (DLMF 10.17.3-4,
+# 10.40.1-2); the series at -inf below take the negative axis
+fn ds_bj_inf(nu, u, k) = {
   let w = u - nu*pi/2 - pi/4
-  ds_pieces([[cos(w), sqrt(2)*pi^(-1/2)*u^(-1/2)*ds_hankel_p(nu, u, k)], [sin(w), -sqrt(2)*pi^(-1/2)*u^(-1/2)*ds_hankel_q(nu, u, k)]])
+  [[cos(w), sqrt(2)*pi^(-1/2)*u^(-1/2)*ds_hankel_p(nu, u, k)], [sin(w), -sqrt(2)*pi^(-1/2)*u^(-1/2)*ds_hankel_q(nu, u, k)]]
 }
-rule ds_at(bessel_y(nu_, u_), 2, inf, k_) := {
+fn ds_by_inf(nu, u, k) = {
   let w = u - nu*pi/2 - pi/4
-  ds_pieces([[sin(w), sqrt(2)*pi^(-1/2)*u^(-1/2)*ds_hankel_p(nu, u, k)], [cos(w), sqrt(2)*pi^(-1/2)*u^(-1/2)*ds_hankel_q(nu, u, k)]])
+  [[sin(w), sqrt(2)*pi^(-1/2)*u^(-1/2)*ds_hankel_p(nu, u, k)], [cos(w), sqrt(2)*pi^(-1/2)*u^(-1/2)*ds_hankel_q(nu, u, k)]]
 }
-rule ds_at(bessel_k(nu_, u_), 2, inf, k_) := ds_pieces([[exp(-u), sqrt(pi/2)*u^(-1/2)*ds_sum(j => ds_hankel_a(nu, j)*u^(-j), 0, k)]])
-rule ds_at(bessel_i(nu_, u_), 2, inf, k_) := ds_pieces([[exp(u), u^(-1/2)/sqrt(2*pi)*ds_sum(j => (-1)^j*ds_hankel_a(nu, j)*u^(-j), 0, k)]])
+fn ds_bk_inf(nu, u, k) = [[exp(-u), sqrt(pi/2)*u^(-1/2)*ds_sum(j => ds_hankel_a(nu, j)*u^(-j), 0, k)]]
+fn ds_bi_inf(nu, u, k) = [[exp(u), u^(-1/2)/sqrt(2*pi)*ds_sum(j => (-1)^j*ds_hankel_a(nu, j)*u^(-j), 0, k)]]
+rule ds_at(bessel_j(nu_, u_), 2, inf, k_) := ds_pieces(ds_bj_inf(nu, u, k))
+rule ds_at(bessel_y(nu_, u_), 2, inf, k_) := ds_pieces(ds_by_inf(nu, u, k))
+rule ds_at(bessel_k(nu_, u_), 2, inf, k_) := ds_pieces(ds_bk_inf(nu, u, k))
+rule ds_at(bessel_i(nu_, u_), 2, inf, k_) := ds_pieces(ds_bi_inf(nu, u, k))
 
 # at infinity: the Hankel functions, H1 ~ sqrt(2/(pi u)) e^(i omega) sum i^j a_j(nu) u^-j and H2 its conjugate form
 # (DLMF 10.17.5-6), the spherical Hankel functions of integer order n >= 0, finite sums
 # h1_n(u) = e^(iu) sum_(j=0..n) i^(j - n - 1) a_j(n + 1/2) u^(-j - 1), a_j(n + 1/2) = (n + j)!/(2^j j! (n - j)!)
 # (DLMF 10.49.1, 10.49.6), and h2_n with -i
-rule ds_at(hankel_h1(nu_, u_), 2, inf, k_) := {
-  ds_pieces([[exp(im*u - im*(nu/2 + 1/4)*pi), sqrt(2)*pi^(-1/2)*u^(-1/2)*ds_sum(j => im^j*ds_hankel_a(nu, j)*u^(-j), 0, k)]])
-}
-rule ds_at(hankel_h2(nu_, u_), 2, inf, k_) := {
-  ds_pieces([[exp(-im*u + im*(nu/2 + 1/4)*pi), sqrt(2)*pi^(-1/2)*u^(-1/2)*ds_sum(j => (-im)^j*ds_hankel_a(nu, j)*u^(-j), 0, k)]])
-}
+# (sectors: H1 -pi < ph u < 2 pi, H2 -2 pi < ph u < pi, DLMF 10.17.5-6)
+fn ds_h1_inf(nu, u, k) = [[exp(im*u - im*(nu/2 + 1/4)*pi), sqrt(2)*pi^(-1/2)*u^(-1/2)*ds_sum(j => im^j*ds_hankel_a(nu, j)*u^(-j), 0, k)]]
+fn ds_h2_inf(nu, u, k) = [[exp(-im*u + im*(nu/2 + 1/4)*pi), sqrt(2)*pi^(-1/2)*u^(-1/2)*ds_sum(j => (-im)^j*ds_hankel_a(nu, j)*u^(-j), 0, k)]]
+rule ds_at(hankel_h1(nu_, u_), 2, inf, k_) := ds_pieces(ds_h1_inf(nu, u, k))
+rule ds_at(hankel_h2(nu_, u_), 2, inf, k_) := ds_pieces(ds_h2_inf(nu, u, k))
 fn ds_sph_a(n, j) = factorial(n + j)/(2^j*factorial(j)*factorial(n - j))
 rule ds_at(spherical_hankel_h1(n_, u_), 2, inf, k_) := {
   ds_pieces([[exp(im*u), ds_sum(j => im^(j - n - 1)*ds_sph_a(n, j)*u^(-j - 1), 0, n)]])
@@ -665,8 +727,8 @@ fn ds_pscale(c, ps) = if c === 0 then [] else map(p => [p[1], c*p[2]], ps)
 # (DLMF 11.6.1, |ph u| < pi) and L_nu = I_-nu - (1/pi) sum_j (-1)^j Gamma(j + 1/2) (u/2)^(nu - 2j - 1)/Gamma(nu + 1/2 - j)
 # (DLMF 11.6.2, |ph u| < pi/2), with the expansions of Y and I above
 fn ds_struve_alg(nu, u, k, s) = ds_sum(j => s^j*gamma(j + 1/2)*(u/2)^(nu - 2*j - 1)*ds_rgamma(nu + 1/2 - j), 0, floor(k/2) + 2)/pi
-rule ds_at(struve_h(nu_, u_), 2, inf, k_) := ds_pieces(append(ds_at(bessel_y(nu, u), 2, inf, k)[1], [1, ds_struve_alg(nu, u, k, 1)]))
-rule ds_at(struve_l(nu_, u_), 2, inf, k_) := ds_pieces(append(ds_at(bessel_i(-nu, u), 2, inf, k)[1], [1, -ds_struve_alg(nu, u, k, -1)]))
+rule ds_at(struve_h(nu_, u_), 2, inf, k_) := ds_pieces(append(ds_by_inf(nu, u, k), [1, ds_struve_alg(nu, u, k, 1)]))
+rule ds_at(struve_l(nu_, u_), 2, inf, k_) := ds_pieces(append(ds_bi_inf(-nu, u, k), [1, -ds_struve_alg(nu, u, k, -1)]))
 
 # at infinity: Kelvin functions of order nu. ker_nu + i kei_nu = e^(-nu pi i/2) K_nu(u e^(pi i/4)) (DLMF 10.61.2) with
 # Hankel's expansion of K (DLMF 10.40.2) gives ker_nu ~ (pi/(2u))^(1/2) e^(-u/sqrt 2) sum_j a_j(nu) u^-j cos(b + j pi/4)
@@ -735,11 +797,11 @@ rule ds_at(lommel_t2(mu_, nu_, u_), 3, inf, k_) := ds_pieces(ds_lommel_inf(mu, n
 rule ds_at(lommel_s1(mu_, nu_, u_), 3, inf, k_) := {
   let c = ds_lommel_c(mu, nu)
   let a = (mu - nu)*pi/2
-  ds_pieces(join(ds_lommel_inf(mu, nu, u, k, -1, 1), join(ds_pscale(-c*sin(a), ds_at(bessel_j(nu, u), 2, inf, k)[1]),
-    ds_pscale(c*cos(a), ds_at(bessel_y(nu, u), 2, inf, k)[1]))))
+  ds_pieces(join(ds_lommel_inf(mu, nu, u, k, -1, 1), join(ds_pscale(-c*sin(a), ds_bj_inf(nu, u, k)),
+    ds_pscale(c*cos(a), ds_by_inf(nu, u, k)))))
 } when ds_lommel_ok(mu, nu) and ds_lommel_cok(mu, nu)
 rule ds_at(lommel_t1(mu_, nu_, u_), 3, inf, k_) := {
-  ds_pieces(join(ds_lommel_inf(mu, nu, u, k, 1, -1), ds_pscale(ds_lommel_c(mu, nu), ds_at(bessel_i(nu, u), 2, inf, k)[1])))
+  ds_pieces(join(ds_lommel_inf(mu, nu, u, k, 1, -1), ds_pscale(ds_lommel_c(mu, nu), ds_bi_inf(nu, u, k))))
 } when ds_lommel_ok(mu, nu) and ds_lommel_cok(mu, nu)
 
 # --- series: spherical Bessel functions ---
@@ -749,8 +811,8 @@ rule ds_at(lommel_t1(mu_, nu_, u_), 3, inf, k_) := {
 # h1_n(u) = e^(iu) sum_(j=0..n) i^(j - n - 1) a_j(n + 1/2) u^(-j - 1) and h2_n with -i (DLMF 10.49.1, 10.49.6): that
 # finite sum is the expansion at any finite point (a Laurent polynomial times an exponential at 0)
 fn ds_sph_scale(ps, u) = map(p => [p[1], sqrt(pi/2)*u^(-1/2)*p[2]], ps)
-rule ds_at(spherical_bessel_j(n_, u_), 2, inf, k_) := ds_pieces(ds_sph_scale(ds_at(bessel_j(n + 1/2, u), 2, inf, k)[1], u))
-rule ds_at(spherical_bessel_y(n_, u_), 2, inf, k_) := ds_pieces(ds_sph_scale(ds_at(bessel_y(n + 1/2, u), 2, inf, k)[1], u))
+rule ds_at(spherical_bessel_j(n_, u_), 2, inf, k_) := ds_pieces(ds_sph_scale(ds_bj_inf(n + 1/2, u, k), u))
+rule ds_at(spherical_bessel_y(n_, u_), 2, inf, k_) := ds_pieces(ds_sph_scale(ds_by_inf(n + 1/2, u, k), u))
 fn ds_sph_h(n, u, s) = exp(s*im*u)*ds_sum(j => (s*im)^(j - n - 1)*ds_sph_a(n, j)*u^(-j - 1), 0, n)
 rule ds_at(spherical_hankel_h1(n_, u_), 2, u0_, k_) := ds_sph_h(n, u, 1) when is_integer(n) and n >= 0 and not (u0 === inf)
 rule ds_at(spherical_hankel_h2(n_, u_), 2, u0_, k_) := ds_sph_h(n, u, -1) when is_integer(n) and n >= 0 and not (u0 === inf)
@@ -773,11 +835,11 @@ fn ds_lgdiff(u, a, b, k) = {
   (a - b)*log(u) + (u + a - 1/2)*log(1 + a/u) - (u + b - 1/2)*log(1 + b/u) - a + b + ds_stirling(u + a, k + 2) - ds_stirling(u + b, k + 2)
 }
 rule ds_at(pochhammer(u_, a_), 1, inf, k_) := exp(ds_lgdiff(u, a, 0, k))
-rule ds_at(pochhammer(u_, a_), 1, u0_, k_) := gamma(u + a)/gamma(u) when not (u0 === inf)
+rule ds_at(pochhammer(u_, a_), 1, u0_, k_) := gamma(u + a)/gamma(u) when not (u0 === inf or u0 === -inf)
 rule ds_at(beta(a_, u_), 2, inf, k_) := gamma(a)*exp(-ds_lgdiff(u, a, 0, k))
 rule ds_at(beta(u_, a_), 1, inf, k_) := gamma(a)*exp(-ds_lgdiff(u, a, 0, k))
-rule ds_at(beta(a_, u_), 2, u0_, k_) := gamma(a)*gamma(u)/gamma(a + u) when not (u0 === inf)
-rule ds_at(beta(u_, a_), 1, u0_, k_) := gamma(a)*gamma(u)/gamma(a + u) when not (u0 === inf)
+rule ds_at(beta(a_, u_), 2, u0_, k_) := gamma(a)*gamma(u)/gamma(a + u) when not (u0 === inf or u0 === -inf)
+rule ds_at(beta(u_, a_), 1, u0_, k_) := gamma(a)*gamma(u)/gamma(a + u) when not (u0 === inf or u0 === -inf)
 # the subfactorial !u = Gamma(u + 1, -1)/e = u!/e + (-1)^u e^-1 sum_(j>=0) 1/(j! (u + 1 + j)) (DLMF 8.2.3 and the series
 # of the lower incomplete gamma function, DLMF 8.7.1, at z = -1); at infinity sum_j 1/(j! (u + 1 + j)) =
 # e sum_(i>=0) (-1)^i Bell(i + 1) u^(-i - 1) (expanding 1/(u + 1 + j) in powers of (j + 1)/u, with sum_(m>=1) m^n/m! =
@@ -919,6 +981,228 @@ rule ds_at(product_log(u_), 1, u0_, k_) := {
   let p = (2*(e*u + 1))^(1/2)
   -1 + ds_total(map(j => ds_w_c()[j]*p^j, range(1, min(14, 2*k))))
 } when u0 === -exp(-1) and k <= 9
+
+# --- series: Mathieu characteristic values at infinity, logarithmic points, Barnes G and the hyperfactorial ---
+# The characteristic values as q -> +inf along the real axis (DLMF 28.8.1): a ~ -2q + 2 s h + sum_(j>=1) P_j(s) h^(1-j),
+# h = q^(1/2), with s = 2m + 1 for a_m and for b_(m+1). The polynomials P_j: Rayleigh-Schroedinger perturbation of
+# -y'' + 4 q sin^2(t) y = (a + 2q) y about the minimum t = 0 (z = pi/2 + t): with t = x (2h)^(-1/2) the operator is the
+# harmonic oscillator -y'' + x^2 y (eigenvalue s) plus sum_(k>=2) c_k 2^(1-k) h^(1-k) x^(2k), c_k = (-1)^(k+1)
+# 2^(2k-1)/(2k)! (the Taylor series of sin^2), and a = -2q + 2h E; computed exactly for thirteen orders (P_1 ... P_6
+# are the polynomials of DLMF 28.8.1). A real order nu that is not an integer has a_nu between a_m and b_(m+1),
+# m = floor(|nu|) (the band of stability, DLMF 28.12.ii with a_(-nu) = a_nu), where the two agree to every power: the
+# same series. ds_mathieu_p()[j] lists the coefficients of s^0, s^1, ... of P_j.
+fn ds_mathieu_p() = [[-1/8, 0, -1/8],
+  [0, -3/128, 0, -1/128],
+  [-9/4096, 0, -17/2048, 0, -5/4096],
+  [0, -405/131072, 0, -205/65536, 0, -33/131072],
+  [-243/524288, 0, -2943/1048576, 0, -315/262144, 0, -63/1048576],
+  [0, -41607/33554432, 0, -69001/33554432, 0, -15617/33554432, 0, -527/33554432],
+  [-506979/2147483648, 0, -1005471/536870912, 0, -1422949/1073741824, 0, -97195/536870912, 0, -9387/2147483648],
+  [0, -130610637/137438953472, 0, -72040449/34359738368, 0, -53899083/68719476736, 0, -2425653/34359738368, 0, -175045/137438953472],
+  [-14897115/68719476736, 0, -2249346285/1099511627776, 0, -533941705/274877906944, 0, -240219595/549755813888, 0, -7578945/274877906944, 0, -422565/1099511627776],
+  [0, -41540033277/35184372088832, 0, -110241863469/35184372088832, 0, -27764977749/17592186044416, 0, -4093414713/17592186044416, 0, -379291385/35184372088832, 0, -4194753/35184372088832],
+  [-88258370067/281474976710656, 0, -940077055035/281474976710656, 0, -540679454895/140737488355328, 0, -163862973199/140737488355328, 0, -33678377895/281474976710656, 0, -1187264199/281474976710656, 0, -1330745/35184372088832],
+  [0, -78243613727607/36028797018963968, 0, -118205370268803/18014398509481984, 0, -144821249264769/36028797018963968, 0, -7184537540125/9007199254740992, 0, -2155821044201/36028797018963968, 0, -29747868787/18014398509481984, 0, -440374207/36028797018963968],
+  [-23709883972383/36028797018963968, 0, -1105711550410653/144115188075855872, 0, -182095913251719/18014398509481984, 0, -537905750769429/144115188075855872, 0, -18567401091921/36028797018963968, 0, -4215683624295/144115188075855872, 0, -11651198013/18014398509481984, 0, -578183175/144115188075855872]]
+fn ds_mathieu_inf(s, u) = {
+  let ps = ds_mathieu_p()
+  -2*u + 2*s*u^(1/2) + ds_total(map(j => ds_total(map(i => ps[j][i]*s^(i - 1), range(1, length(ps[j]))))*u^((1 - j)/2), range(1, length(ps))))
+}
+# (13 terms: the powers down to q^-6, so orders up to 6)
+rule ds_at(mathieu_characteristic_a(r_, u_), 2, inf, k_) := ds_mathieu_inf(2*floor(abs(r)) + 1, u) when is_numeric(r) and is_real(r) and k <= 9
+rule ds_at(mathieu_characteristic_b(r_, u_), 2, inf, k_) := {
+  ds_mathieu_inf(if is_integer(r) then 2*abs(r) - 1 else 2*floor(abs(r)) + 1, u)
+} when is_numeric(r) and is_real(r) and not (r == 0) and k <= 9
+
+# li(u) = Ei(log u) (DLMF 6.2.8): log u -> -inf as u -> 0+ and +inf as u -> +inf, and Ei(t) ~ e^t sum_j j!/t^(j+1) as
+# t -> +-inf on the real axis (DLMF 6.12.2; Ei(t) = -E1(-t) for t < 0, DLMF 6.2.6 with 6.12.1), with no constant there:
+# li(u) ~ u sum_j j!/log(u)^(j+1) for u -> 0+ and u -> +inf. Every term is of the order of u (the powers of 1/log u are
+# constants to the series in u), so k + 1 of them are given for the order k. Off the positive axis Ei(log u) has the
+# constant i pi sign(arg u): at 0 the expansion is given for u > 0 (the assumptions or the argument decide it)
+fn ds_li(u, k) = ds_with(u*ds_sum(j => factorial(j)/ds_lgu^(j + 1), 0, k), [ds_lgu -> log(u)])
+rule ds_at(log_integral(u_), 1, inf, k_) := ds_li(u, k)
+rule ds_at(log_integral(u_), 1, 0, k_) := ds_li(u, k) when refine(u > 0) === true
+
+# inverse_erfc(u) as u -> 0+: erfc y ~ e^(-y^2)/(y sqrt(pi)) (DLMF 7.12.1), so y^2 = -log(u y sqrt(pi)), and two steps of
+# that iteration from y^2 = L/2, L = log(2/(pi u^2)), give y = ((L - log L)/2)^(1/2) with a relative error that tends to 0
+# like log(L)/L^2 (the asymptotic inversion of Blair, Edwards and Johnson, Math. Comp. 30 (1976) 827-830). The
+# corrections are powers of log(L)/L and 1/L, not of u, so that form is the answer (no order term); for u > 0 only
+fn ds_ierfc0(u) = ((log(2/pi) - 2*log(u) - log(log(2) - 2*log(u) - log(pi)))/2)^(1/2)
+rule ds_at(inverse_erfc(u_), 1, 0, k_) := ds_final(ds_ierfc0(u)) when refine(u > 0) === true
+
+# the inverse functions of dn and nd in the parameter. Near m = 0, dn(w + iK' | m) = -i cs(w | m) (DLMF 22.4.iii) makes
+# u = i K(1 - m) + inverse_jacobi_cs(i v, m), with the logarithmic series of K near 1 (DLMF 19.12.1) and the first
+# order in m of inverse_jacobi_cs above; near m = 1, Jacobi's imaginary transformation dn(i w | m) = dc(w | 1 - m) (DLMF
+# 22.6.12) makes u = i inverse_jacobi_dc(v, 1 - m); nd(u) = v is dn(u) = 1/v. The principal values of the evaluator
+# (F(phi | m) with the angle of DLMF 22.15, moved by the symmetries u -> -u, 2K - u, u + 2iK' until dn(u) = v) are these
+# for v > 1 (dn of an imaginary part): elsewhere the image chosen changes with v and m, so the expansion is the one for
+# v > 1 (conditional on it unless the assumptions give it)
+rule ds_at(inverse_jacobi_dn(v_, m_), 2, 0, k_) := ds_cond(im*elliptic_k(1 - m) + inverse_jacobi_cs(im*v, m), v > 1) when k <= 4
+rule ds_at(inverse_jacobi_dn(v_, m_), 2, 1, k_) := ds_cond(im*inverse_jacobi_dc(v, 1 - m), v > 1) when k <= 4
+rule ds_at(inverse_jacobi_nd(v_, m_), 2, 0, k_) := ds_cond(im*elliptic_k(1 - m) + inverse_jacobi_cs(im/v, m), v > 0 and v < 1) when k <= 4
+rule ds_at(inverse_jacobi_nd(v_, m_), 2, 1, k_) := ds_cond(im*inverse_jacobi_dc(1/v, 1 - m), v > 0 and v < 1) when k <= 4
+# K and E near 1: K(1 - w) = sum c_j w^j (log(16/w)/2 - 2 h_j), E(1 - w) = 1 + ... (DLMF 19.12.1-2, the forms
+# ds_knear1 and ds_enear1 of the expansions at infinity, with 1/u = w = 1 - (the argument))
+rule ds_at(elliptic_k(u_), 1, 1, k_) := ds_knear1(1/(1 - u), k)
+rule ds_at(elliptic_e(u_), 1, 1, k_) := ds_enear1(1/(1 - u), k)
+
+# Barnes G and the hyperfactorial at infinity (|ph u| < pi; DLMF 5.17.5 with Stirling's series 5.11.1, and
+# H(u) = Gamma(u + 1)^u/G(u + 1)): with T(u) = sum_(j>=1) B_(2j+2)/(4 j (j + 1) u^(2j)) and St(u) Stirling's sum,
+# log G(u) = u^2 log(u)/2 - 3 u^2/4 + u (log(2 pi)/2 - log u + 1) + (5/12) log u + 1/12 - log A - log(2 pi)/2 + T(u) - St(u)
+# log H(u) = (u^2/2 + u/2) log u - u^2/4 + (1/12) log u + log A - 1/12 + u St(u) - T(u)  (A Glaisher's constant)
+fn ds_bg_t(u, k) = ds_sum(j => bernoulli_b(2*j + 2)/(4*j*(j + 1)*u^(2*j)), 1, floor(k/2) + 1)
+rule ds_at(barnes_g(u_), 1, inf, k_) := {
+  ds_pieces([[exp(u^2*log(u)/2 - 3*u^2/4 + u*(log(2*pi)/2 - log(u) + 1)),
+    u^(5/12)*exp(1/12)/(glaisher*sqrt(2*pi))*exp(ds_bg_t(u, k) - ds_stirling(u, k)), 5/12]])
+}
+rule ds_at(hyperfactorial(u_), 1, inf, k_) := {
+  ds_pieces([[exp((u^2/2 + u/2)*log(u) - u^2/4), glaisher*u^(1/12)*exp(-1/12 + u*ds_stirling(u, k + 2) - ds_bg_t(u, k)), 1/12]])
+}
+
+# the Coulomb function F at infinity (rho -> +inf): F = (H+ - H-)/(2i), H+- ~ e^(+-i theta) sum (a+-)_j (b+-)_j/(j! (+-2 i rho)^j),
+# a+- = 1 + l +- i eta, b+- = -l +- i eta, theta = rho - eta log(2 rho) - l pi/2 + sigma_l, sigma_l = arg Gamma(1 + l + i eta)
+# (DLMF 33.11.1, 33.2.9-10), written F = P sin(theta) + Q cos(theta), P = (S+ + S-)/2, Q = (S+ - S-)/(2i)
+rule ds_at(coulomb_f(l_, eta_, u_), 3, inf, k_) := {
+  let th = u - eta*log(2*u) - l*pi/2 + (log_gamma(1 + l + im*eta) - log_gamma(1 + l - im*eta))/(2*im)
+  let sp = ds_sum(j => pochhammer(1 + l + im*eta, j)*pochhammer(-l + im*eta, j)/(factorial(j)*(2*im*u)^j), 0, k)
+  let sm = ds_sum(j => pochhammer(1 + l - im*eta, j)*pochhammer(-l - im*eta, j)/(factorial(j)*(-2*im*u)^j), 0, k)
+  ds_pieces([[sin(th), expand((sp + sm)/2)], [cos(th), expand((sp - sm)/(2*im))]])
+}
+
+# the Fox H function at infinity: H(u) = 1/(2 pi i) int Theta(s) u^(-s) ds with Theta(s) = prod_(j<=m) Gamma(b_j + B_j s)
+# prod_(j<=n) Gamma(1 - a_j - A_j s)/(prod_(j>m) Gamma(1 - b_j - B_j s) prod_(j>n) Gamma(a_j + A_j s)); for n >= 1 and
+# alpha = sum_(j<=n) A_j - sum_(j>n) A_j + sum_(j<=m) B_j - sum_(j>m) B_j > 0 the residues at the (simple) poles
+# s = (1 - a_j + i)/A_j of Gamma(1 - a_j - A_j s) give the expansion for |ph u| < alpha pi/2 (Braaksma, Compositio Math.
+# 15 (1964) 239-341; Kilbas and Saigo, H-Transforms, 2004, section 1.5): H ~ sum_j sum_i (-1)^i/(i! A_j)
+# Theta_j(s_ji) u^(-s_ji), Theta_j the other factors of Theta. With numeric parameters the poles of different j must not
+# meet (a_j - a_l + (i A_l - i' A_j)... checked as the poles being distinct numbers); with symbolic ones they are generic.
+fn ds_fox_theta(an, ap, bm, bq, j, s) = {
+  let g1 = ds_product(i => gamma(bm[i][1] + bm[i][2]*s), 1, length(bm))
+  let g2 = ds_product(i => if i == j then 1 else gamma(1 - an[i][1] - an[i][2]*s), 1, length(an))
+  let d1 = ds_product(i => gamma(1 - bq[i][1] - bq[i][2]*s), 1, length(bq))
+  let d2 = ds_product(i => gamma(ap[i][1] + ap[i][2]*s), 1, length(ap))
+  g1*g2/(d1*d2)
+}
+fn ds_fox_alpha(an, ap, bm, bq) = ds_total(map(p => p[2], an)) - ds_total(map(p => p[2], ap)) + ds_total(map(p => p[2], bm)) - ds_total(map(p => p[2], bq))
+fn ds_fox_ok(an, ap, bm, bq) = {
+  let ps = join(an, join(ap, join(bm, bq)))
+  length(an) >= 1 and every(ps, p => is_list(p) and length(p) == 2 and is_numeric(p[2]) and p[2] > 0) and ds_fox_alpha(an, ap, bm, bq) > 0
+}
+fn ds_fox_inf(an, ap, bm, bq, u, k) = {
+  ds_pieces(map(j => {
+    let a = an[j][1]
+    let aa = an[j][2]
+    let ni = ceiling(k*aa) + 1
+    [u^(-(1 - a)/aa), ds_sum(i => (-1)^i/(factorial(i)*aa)*ds_fox_theta(an, ap, bm, bq, j, (1 - a + i)/aa)*u^(-i/aa), 0, ni)]
+  }, range(1, length(an))))
+}
+rule ds_at(fox_h(as_, bs_, u_), 3, inf, k_) := ds_fox_inf(as[1], as[2], bs[1], bs[2], u, k) when is_list(as) and is_list(bs) and length(as) == 2 and length(bs) == 2 and is_list(as[1]) and is_list(as[2]) and is_list(bs[1]) and is_list(bs[2]) and ds_fox_ok(as[1], as[2], bs[1], bs[2]) and ds_fox_distinct(as[1], k)
+# the poles of the different j distinct (numeric a_j, A_j: no s = (1 - a_j + i)/A_j equal to one of another j)
+fn ds_fox_distinct(an, k) = {
+  let ps = map(j => map(i => (1 - an[j][1] + i)/an[j][2], range(0, ceiling(k*an[j][2]) + 1)), range(1, length(an)))
+  every(range(1, length(an)), j => every(range(1, length(an)), l => j >= l or every(ps[j], p => every(ps[l], q => not (simplify(p - q) === 0)))))
+}
+
+# the generalized hypergeometric function with p = q + 1 at infinity, the upper parameters pairwise not differing by
+# integers: the residues of the Mellin-Barnes integral (DLMF 16.5.1) at the poles of each Gamma(a_j + s) give, for
+# |ph(-u)| < pi (DLMF 16.8.8 and 15.8.2 for p = 2),
+# F(as; bs; u) = sum_j G_j (-u)^(-a_j) F(a_j, 1 + a_j - b_1, ..., 1 + a_j - b_q; 1 + a_j - a_i (i != j); 1/u),
+# G_j = prod_l Gamma(b_l)/prod_(i != j) Gamma(a_i) prod_(i != j) Gamma(a_i - a_j)/prod_l Gamma(b_l - a_j).
+# ds_pfq_pieces(as, bs, w, k) is that sum for the variable w -> inf as pieces [(-w)^(-a_j), G_j F_j(1/w), -a_j] (the
+# shift -a_j makes the order count the powers of the whole piece, at infinity in w and at 0 in x for w = 1/x)
+fn ds_pfq_ok(as, bs) = length(as) == length(bs) + 1 and every(as, a => is_numeric(a)) and every(bs, b => is_numeric(b)) and every(range(1, length(as)), j => every(range(1, length(as)), i => i == j or not is_integer(as[i] - as[j])))
+fn ds_pfq_pieces(as, bs, w, k) = map(j => {
+  let a = as[j]
+  let oth = select(range(1, length(as)), i => not (i == j))
+  let g = ds_csimp(ds_product(l => gamma(bs[l]), 1, length(bs))*ds_product(i => gamma(as[oth[i]] - a)*ds_rgamma(as[oth[i]]), 1, length(oth))*ds_product(l => ds_rgamma(bs[l] - a), 1, length(bs)))
+  let tops = join([a], map(b => 1 + a - b, bs))
+  let bots = map(i => 1 + a - as[i], oth)
+  let n = k + 1 + ceiling(abs(re(a)))
+  [(-w)^(-a), g*ds_sum(s => ds_product(i => pochhammer(tops[i], s), 1, length(tops))/(ds_product(i => pochhammer(bots[i], s), 1, length(bots))*factorial(s))*w^(-s), 0, n), -a]
+}, range(1, length(as)))
+rule ds_at(hypergeometric_pfq(as_, bs_, u_), 3, inf, k_) := ds_pieces(ds_pnz(ds_pfq_pieces(as, bs, u, k))) when is_list(as) and is_list(bs) and ds_pfq_ok(as, bs)
+# the bilateral series with p = q: sum_(n>=0) (as)_n/(bs)_n u^n + sum_(n>=1) (1 - bs)_n/(1 - as)_n u^-n (as (a)_(-n) =
+# (-1)^n/(1 - a)_n), that is F(as, 1; bs; u) + F(1, 1 - bs; 1 - as; 1/u) - 1: near 0 the first is its power series and the
+# second is the expansion at infinity above in w = 1/u; at infinity the other way round (the parameters 1, as and
+# 1, 1 - bs pairwise not differing by integers; |ph(-u)| < pi, ph(-1/u) for the pieces near 0). The function is the sum
+# of the two continuations wherever the series diverges (it converges on |u| = 1 only)
+fn ds_bil_ok(as, bs) = length(as) == length(bs) and length(as) >= 1 and ds_pfq_ok(append(as, 1), bs) and ds_pfq_ok(join([1], map(b => 1 - b, bs)), map(a => 1 - a, as))
+fn ds_bil_taylor(as, bs, u, n) = ds_sum(j => ds_product(i => pochhammer(as[i], j), 1, length(as))/ds_product(i => pochhammer(bs[i], j), 1, length(bs))*u^j, 0, n)
+rule ds_at(bilateral_hypergeometric_pfq(as_, bs_, u_), 3, 0, k_) := {
+  ds_pieces(join([[1, ds_bil_taylor(as, bs, u, k) - 1, 0]], ds_pnz(ds_pfq_pieces(join([1], map(b => 1 - b, bs)), map(a => 1 - a, as), 1/u, k))))
+} when is_list(as) and is_list(bs) and ds_bil_ok(as, bs)
+rule ds_at(bilateral_hypergeometric_pfq(as_, bs_, u_), 3, inf, k_) := {
+  ds_pieces(join([[1, ds_bil_taylor(map(b => 1 - b, bs), map(a => 1 - a, as), 1/u, k) - 1, 0]], ds_pnz(ds_pfq_pieces(append(as, 1), bs, u, k))))
+} when is_list(as) and is_list(bs) and ds_bil_ok(as, bs)
+
+# Jacobi's epsilon at a pole u0 = 2 s K + (2 r + 1) i K' of the lattice: E(w + iK') = E(w) + cs(w) dn(w) + i (K' - E'),
+# E(w + 2K) = E(w) + 2E, E(w + 2iK') = E(w) + 2i (K' - E') (DLMF 22.16.iii, the quasi-periodicity of 22.16.29), so with
+# w = u - u0 the Laurent series at w = 0 (the pole of cs, residue 1)
+fn ds_jeps_lat(u0, m) = {
+  let e = expand(u0)
+  let s2 = coefficient(e, elliptic_k(m))
+  let r2 = expand(coefficient(e, elliptic_k(1 - m))/im)
+  if is_integer(s2) and is_integer(r2) and mod(s2, 2) == 0 and mod(r2, 2) == 1 and expand(e - s2*elliptic_k(m) - r2*im*elliptic_k(1 - m)) === 0 then [s2/2, (r2 - 1)/2] else null
+}
+rule ds_at(jacobi_epsilon(u_, m_), 1, u0_, k_) := {
+  let sr = ds_jeps_lat(u0, m)
+  let w = u - u0
+  jacobi_epsilon(w, m) + jacobi_cs(w, m)*jacobi_dn(w, m) + (2*sr[2] + 1)*im*(elliptic_k(1 - m) - elliptic_e(1 - m)) + 2*sr[1]*elliptic_e(m)
+} when free_of(m, ds_jz) and not (u0 === inf) and not (u0 === -inf) and not (ds_jeps_lat(u0, m) === null)
+
+# the one-sided limits of F(phi | m) along a ray through a point phi0 of the real axis, for a real m > 1. The value of
+# the evaluator is F = sin(psi) R_F(cos^2 psi, 1 - m sin^2 psi + i0, 1) + 2 j K(m), phi = j pi + psi with j the nearest
+# integer to phi/pi (DLMF 19.25.5, 19.2.10; K(m) its value on the cut from below). Where y = 1 - m sin^2 psi0 < 0 the
+# side of the cut is the sign of Im y = -m sin(2 psi0) Im phi: from Im y > 0 the limit is the value F(phi0 | m); from
+# Im y < 0, R_F(x, y - i0, z) is the conjugate (R_F is real on real arguments, the Schwarz reflection), and the real part
+# of sin(psi0) R_F(x, y + i0, 1) is sign(sin psi0) R_F(0, (m - 1)/m, 1)/sqrt(m) = sign(sin psi0) K(1/m)/sqrt(m) (the
+# splitting of the integral at its branch point, DLMF 19.16.1), so the limit is
+# 4 j K(m) - F(phi0 | m) + 2 sign(sin psi0) K(1/m)/sqrt(m). Where y > 0 the function is analytic: the value.
+fn ds_ellf_side(p, m, v, side) = {
+  let p0 = rewrite(p, v -> 0)
+  let c = together(d(p, v))
+  if not (is_numeric(p0) and is_real(p0) and is_numeric(m) and is_real(m) and m > 1 and is_numeric(c) and free_of(d(c, v), v) and not (im_part(c) == 0)) then null
+  else {
+    let t = n(p0/pi, 30)
+    let j = round(t)
+    if abs(t - j) > 49/100 then null else {
+      let psi = p0 - j*pi
+      let y = n(1 - m*sin(psi)^2, 30)
+      let sy = n(-m*sin(2*psi)*im_part(c)*side, 30)
+      if y > 0 then elliptic_f(p0, m)
+      else if y < 0 and sy > 0 then elliptic_f(p0, m)
+      else if y < 0 and sy < 0 then 4*j*elliptic_k(m) - elliptic_f(p0, m) + 2*sign(n(sin(psi), 30))*elliptic_k(1/m)/sqrt(m)
+      else null
+    }
+  }
+}
+fn ds_dir_side(dd) = if dd === from_above or dd === -1 then 1 else if dd === from_below or dd === 1 then -1 else 0
+rule limit(elliptic_f(p_, m_), s_, options(direction -> dd_)) := ds_ellf_side(p, m, s[1], ds_dir_side(dd)) when is_match(s, _ -> 0) and is_symbol(s[1]) and not (ds_dir_side(dd) == 0) and free_of(m, s[1]) and not (ds_ellf_side(p, m, s[1], ds_dir_side(dd)) === null)
+
+# U(a, b, u) ~ u^-a (DLMF 13.7.3, |ph u| < 3 pi/2), so the limit at +inf is 0 when re(a) > 0 (for every b), 1 when a = 0
+rule limit(hypergeometric_u(a_, b_, u_), s_) := conditional_expression(0, re(a) > 0) when is_match(s, _ -> inf) and is_symbol(s[1]) and u === s[1] and free_of([a, b], s[1]) and not is_numeric(a)
+
+# --- series at -inf: the forms that hold on the negative axis ---
+# The principal values on the negative axis are the limits from above (ph u = pi). With t = -u -> +inf:
+# J_nu(u) = e^(i nu pi) J_nu(t), Y_nu(u) = e^(-i nu pi) Y_nu(t) + 2 i cos(nu pi) J_nu(t) (DLMF 10.11.1-2),
+# I_nu(u) = e^(i nu pi) I_nu(t), K_nu(u) = e^(-i nu pi) K_nu(t) - i pi I_nu(t) (DLMF 10.34.1-2),
+# H1_nu(u) = -e^(-i nu pi) H2_nu(t), H2_nu(u) = e^(i nu pi) H1_nu(t) + 2 cos(nu pi) H2_nu(t) (DLMF 10.11.5 and H2 = 2J - H1),
+# spherical j_n(u) = (-1)^n j_n(t), y_n(u) = (-1)^(n+1) y_n(t) for integers n (DLMF 10.47.14); each with Hankel's
+# expansions at +inf (whose sectors |ph t| < pi, < pi/2 for I, contain t > 0). Gamma quotients by the reflection
+# formula (DLMF 5.5.3): Gamma(u + a)/Gamma(u) = sin(pi u)/sin(pi (u + a)) Gamma(1 - u)/Gamma(1 - u - a), the factor exact and
+# the quotient Stirling's at t = -u -> +inf (away from the poles of the factor)
+fn ds_bneg(f, nu, u, k) = rewrite(f(nu, ds_targ, k), ds_targ -> -u)
+rule ds_at(bessel_j(nu_, u_), 2, -inf, k_) := ds_pieces(ds_pscale(exp(im*nu*pi), ds_bneg(ds_bj_inf, nu, u, k)))
+rule ds_at(bessel_y(nu_, u_), 2, -inf, k_) := ds_pieces(join(ds_pscale(exp(-im*nu*pi), ds_bneg(ds_by_inf, nu, u, k)), ds_pscale(2*im*cos(nu*pi), ds_bneg(ds_bj_inf, nu, u, k))))
+rule ds_at(bessel_i(nu_, u_), 2, -inf, k_) := ds_pieces(ds_pscale(exp(im*nu*pi), ds_bneg(ds_bi_inf, nu, u, k)))
+rule ds_at(bessel_k(nu_, u_), 2, -inf, k_) := ds_pieces(join(ds_pscale(-im*pi, ds_bneg(ds_bi_inf, nu, u, k)), ds_pscale(exp(-im*nu*pi), ds_bneg(ds_bk_inf, nu, u, k))))
+rule ds_at(hankel_h1(nu_, u_), 2, -inf, k_) := ds_pieces(ds_pscale(-exp(-im*nu*pi), ds_bneg(ds_h2_inf, nu, u, k)))
+rule ds_at(hankel_h2(nu_, u_), 2, -inf, k_) := ds_pieces(join(ds_pscale(exp(im*nu*pi), ds_bneg(ds_h1_inf, nu, u, k)), ds_pscale(2*cos(nu*pi), ds_bneg(ds_h2_inf, nu, u, k))))
+rule ds_at(spherical_bessel_j(n_, u_), 2, -inf, k_) := ds_pieces(ds_pscale((-1)^n, ds_sph_scale(ds_bneg(ds_bj_inf, n + 1/2, u, k), -u))) when is_integer(n)
+rule ds_at(spherical_bessel_y(n_, u_), 2, -inf, k_) := ds_pieces(ds_pscale((-1)^(n + 1), ds_sph_scale(ds_bneg(ds_by_inf, n + 1/2, u, k), -u))) when is_integer(n)
+rule ds_at(pochhammer(u_, a_), 1, -inf, k_) := ds_pieces([[sin(pi*u)/sin(pi*(u + a)), exp(ds_lgdiff(-u, 1, 1 - a, k))]])
+rule ds_at(beta(a_, u_), 2, -inf, k_) := ds_pieces([[sin(pi*(u + a))/sin(pi*u), gamma(a)*exp(-ds_lgdiff(-u, 1, 1 - a, k))]])
+rule ds_at(beta(u_, a_), 1, -inf, k_) := ds_pieces([[sin(pi*(u + a))/sin(pi*u), gamma(a)*exp(-ds_lgdiff(-u, 1, 1 - a, k))]])
 
 # --- symbolic identities and special values ---
 #

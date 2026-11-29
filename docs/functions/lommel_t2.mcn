@@ -10,6 +10,9 @@
 # Details
 
 #% item
+# `series(lommel_t2(mu, nu, z), z, 0, n)` with symbolic parameters: the pieces z^(mu + 1), z^nu and z^-nu times power series in z^2, for nu not an integer.
+
+#% item
 # `T_(mu, nu)(z) = -t_(mu, nu)(z) + 2^(mu - 1) gamma((mu - nu + 1)/2) gamma((mu + nu + 1)/2) (I_nu(z) + (sin(mu pi) + sin(nu pi))/pi K_nu(z))`, the solution of `z^2 w'' + z w' - (z^2 + nu^2) w = -z^(mu + 1)` with the expansion `z^(mu - 1) (1 + ((mu - 1)^2 - nu^2)/z^2 + ...)` at infinity.
 
 #% item

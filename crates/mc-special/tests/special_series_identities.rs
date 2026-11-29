@@ -61,7 +61,7 @@ fn series_expansions_agree_with_values() {
 #[test]
 fn series_without_expansion_stays() {
     check(&[
-        ("series(barnes_g(x), x, inf, 2)", "series(barnes_g(x), x, inf, 2)"),
+        ("series(hermite_h(1/3, x), x, -inf, 2)", "series(hermite_h(1/3, x), x, -inf, 2)"),
         ("series(sin_integral(x), x, 1, 1)", "sin_integral(1) + sin(1)*(x - 1) + O((x - 1)^2)"),
     ]);
     // a global index variable does not reach the library's sums

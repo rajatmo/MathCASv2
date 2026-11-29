@@ -59,6 +59,13 @@ pub fn at_infinity<'h>(h: &'h Heap, ar: &Arith<'h, Heap>, f: Special, args: &[T<
     if f == S::BetaRegularized {
         return beta_regularized_at_infinity(h, ar, args);
     }
+    // two infinite arguments: a joint limit, which these one-ray entries do not give (elliptic_f(phi, m) -> 0 as
+    // m -> inf for a fixed phi, but along phi = m it grows without bound and along phi = m^(1/4) it goes to 0); the
+    // call stays, as beta(inf, inf) and elliptic_e(inf, inf) do
+    let cinf = h.sym_term(h.sym("complex_infinity"));
+    if args.iter().filter(|&&a| a == cinf || direction(h, ar, a).is_some()).count() >= 2 {
+        return None;
+    }
     let last = *args.last()?;
     let d = direction(h, ar, last);
     let first = direction(h, ar, args[0]);

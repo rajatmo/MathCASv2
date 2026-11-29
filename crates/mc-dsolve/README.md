@@ -7,7 +7,7 @@ Symbolic differential equations and recurrences: `d_solve`, `d_solve_value`, `as
 - `linear`: linear ordinary equations: constant coefficients of any order, Euler equations, first order by integrating
   factor, order reduction, and second order with variable coefficients by ansatz and reduction of order.
 - `special`, `kovacic`: second-order equations solved by special-function bases (Airy, Bessel, hypergeometric, Hermite,
-  Laguerre, Legendre) after a change of variables, and Kovacic's algorithm for Liouvillian solutions.
+  Laguerre, Legendre, Coulomb, Mathieu, spheroidal) after a change of variables, and Kovacic's algorithm for Liouvillian solutions.
 - `first`: nonlinear first order (separable, Bernoulli, Riccati, homogeneous, exact, Clairaut, symmetry-based
   integrating factors) and second order reduced to first order.
 - `system`: linear systems with constant coefficients through the matrix exponential.

@@ -10,6 +10,9 @@
 # Details
 
 #% item
+# `limit(elliptic_f(phi0 + c t, m), t -> 0, direction: ...)` for real m > 1 and a real phi0 where 1 - m sin^2 phi0 < 0 (the cut): the value elliptic_f(phi0, m) from the side of the cut it is continuous with, else 4 j K(m) - elliptic_f(phi0, m) + 2 sign(sin psi0) K(1/m)/sqrt(m) (phi0 = j pi + psi0).
+
+#% item
 # The definition is DLMF 19.2.4 with `k^2 = m`. `F(pi/2 | m)` is `elliptic_k(m)`, and `F(phi | 0)` is `phi`.
 
 #% item

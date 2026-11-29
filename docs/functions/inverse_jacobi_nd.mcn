@@ -10,6 +10,9 @@
 # Details
 
 #% item
+# `series(inverse_jacobi_nd(v, m), m, 0, n)` and `(..., m, 1, n)` for n <= 1: the expansions of inverse_jacobi_dn(1/v, m), conditional on 0 < v < 1 unless the assumptions give it.
+
+#% item
 # The value is the principal branch of DLMF 22.15, real for a real `v` in the range of the function on the real line and `0 <= m < 1`.
 #% item
 # For a real `m > 1` the value is `inverse_jacobi_nc(v, 1/m)/sqrt(m)` (the reciprocal-modulus transformation, DLMF 22.17), real for a real `v` in the range of the function on the real line.

@@ -178,7 +178,8 @@ fn tricomi_u_at_infinity() {
     assert_eq!(ev("limit(hypergeometric_u(1/2, b, x), x -> inf)"), "0");
     assert_eq!(ev("limit(hypergeometric_u(-2, 3, x), x -> inf)"), "inf");
     assert_eq!(ev("limit(hypergeometric_u(0, 3, x), x -> inf)"), "1");
-    assert!(ev("limit(hypergeometric_u(a, 3, x), x -> inf)").starts_with("limit("));
+    // a symbolic a: 0 when re a > 0 (the factor x^(-a))
+    assert_eq!(ev("limit(hypergeometric_u(a, 3, x), x -> inf)"), "conditional_expression(0, re(a) > 0)");
     assert!(num(&ev("n(hypergeometric_u(1/2, 3, 10^6))")) < 2e-3);
 }
 

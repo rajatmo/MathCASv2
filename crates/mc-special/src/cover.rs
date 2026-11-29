@@ -1242,6 +1242,33 @@ fn jacobi_epsilon<'h>(fx: &mut Fx<'_, '_, '_, 'h>, a: &[T<'h>]) -> R<'h> {
     if !numeric(fx, a) {
         return Ok(None);
     }
+    // a complex u with a real 0 < m < 1: back to the rectangle |Re u| <= K, |Im u| <= K' by the periods of dn^2,
+    // E(u + 2K) = E(u) + 2 E(m) and E(u + 2 i K') = E(u) + 2 i (K' - E') (DLMF 22.16.27-28 with E' = E(1 - m)), so
+    // that the amplitude's logarithm is taken near its principal branch (E(2K + 3iK' + 1/100 | 1/3) was -94.3 - 0.8i,
+    // quadrature of dn^2 gives 102.9 + 2.3i)
+    if fx.f64_of(u).is_none() && fx.f64_of(m).is_some_and(|v| v > 0.0 && v < 1.0) {
+        let one = fx.int(1);
+        let k = ev(fx, "n", &[fx.call("elliptic_k", &[m])])?;
+        let kp = ev(fx, "n", &[fx.call("elliptic_k", &[fx.sub(one, m)])])?;
+        let (Some(kf), Some(kpf), Some((ur, ui))) = (fx.f64_of(k), fx.f64_of(kp), parts(fx, u)) else { return Ok(None) };
+        let p = (ur / (2.0 * kf)).round();
+        let q = (ui / (2.0 * kpf)).round();
+        if (p != 0.0 || q != 0.0) && p.abs() < 1e9 && q.abs() < 1e9 {
+            let (pi_, qi) = (fx.int(p as i64), fx.int(q as i64));
+            let k2 = fx.call("elliptic_k", &[m]);
+            let kp2 = fx.call("elliptic_k", &[fx.sub(one, m)]);
+            let u0 = fx.eval(fx.sub(u, fx.add(&[fx.mul(&[fx.int(2), pi_, k2]), fx.mul(&[fx.int(2), qi, fx.i(), kp2])])))?;
+            // (not jacobi_epsilon again: on a side of the rectangle the rounding could send it back)
+            let e0 = fx.call("elliptic_e", &[fx.call("jacobi_amplitude", &[u0, m]), m]);
+            let ee = fx.call("elliptic_e", &[m]);
+            let eep = fx.call("elliptic_e", &[fx.sub(one, m)]);
+            let shift = fx.add(&[
+                fx.mul(&[fx.int(2), pi_, ee]),
+                fx.mul(&[fx.int(2), qi, fx.i(), fx.sub(kp2, eep)]),
+            ]);
+            return Ok(Some(fx.eval(fx.add(&[e0, shift]))?));
+        }
+    }
     Ok(Some(fx.call("elliptic_e", &[fx.call("jacobi_amplitude", &[u, m]), m])))
 }
 
@@ -2373,6 +2400,12 @@ fn parabolic_d<'h>(fx: &mut Fx<'_, '_, '_, 'h>, a: &[T<'h>]) -> R<'h> {
 
 fn pfq_regularized<'h>(fx: &mut Fx<'_, '_, '_, 'h>, a: &[T<'h>]) -> R<'h> {
     let (Some(as_), Some(bs)) = (fx.as_list(a[0]), fx.as_list(a[1])) else { return Ok(None) };
+    // a list (vector, matrix) of arguments: the function of each element, as for the other hypergeometric functions
+    if let Some(zs) = fx.as_list(a[2]) {
+        let parts: Vec<T<'h>> = zs.iter().map(|&z| fx.call("hypergeometric_pfq_regularized", &[a[0], a[1], z])).collect();
+        let l = fx.list(&parts);
+        return Ok(Some(fx.eval(l)?));
+    }
     if bs.iter().any(|&b| gamma_pole(fx, b)) {
         // exact lower parameters at poles -m: 1/Gamma(b + k) = 0 for k <= m, so the series starts at k0 = max m + 1
         // (DLMF 16.2.5 for several such parameters): pFq~ = z^k0 prod (a)_k0/(k0! prod Gamma(b + k0))

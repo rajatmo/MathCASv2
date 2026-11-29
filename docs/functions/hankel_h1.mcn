@@ -10,6 +10,9 @@
 # Details
 
 #% item
+# `series(hankel_h1(nu, x), x, inf, n)` holds for -pi < ph x < 2 pi (DLMF 10.17.5); `series(..., x, -inf, n)` uses H1_nu(x) = -e^(-i nu pi) H2_nu(-x) (DLMF 10.11.5).
+
+#% item
 # Numerical values for numeric arguments.
 
 #% section

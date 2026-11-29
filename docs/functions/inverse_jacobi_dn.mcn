@@ -10,6 +10,9 @@
 # Details
 
 #% item
+# `series(inverse_jacobi_dn(v, m), m, 0, n)` and `(..., m, 1, n)` for n <= 1: i K(1 - m) + inverse_jacobi_cs(i v, m) near 0 and i inverse_jacobi_dc(v, 1 - m) near 1 (DLMF 22.4.iii, 22.6.12), the principal values for v > 1; the answer is conditional on v > 1 unless the assumptions give it.
+
+#% item
 # The value is the principal branch of DLMF 22.15, real for a real `v` in the range of the function on the real line and `0 <= m < 1`.
 #% item
 # For a real `m > 1` the value is `inverse_jacobi_cn(v, 1/m)/sqrt(m)` (the reciprocal-modulus transformation, DLMF 22.17), real for a real `v` in the range of the function on the real line.

@@ -10,6 +10,9 @@
 # Details
 
 #% item
+# `series(inverse_erfc(x), x, 0, n, assumptions: x > 0)` is the asymptotic form ((L - log L)/2)^(1/2), L = log(2/(pi x^2)): its corrections are powers of log(L)/L, not of x, so it has no order term.
+
+#% item
 # `inverse_erfc(1)` is 0; the value tends to `inf` as `q` tends to 0 and to `-inf` as `q` tends to 2.
 
 #% item

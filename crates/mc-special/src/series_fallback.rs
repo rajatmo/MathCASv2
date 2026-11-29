@@ -48,12 +48,25 @@ impl Native for SeriesSpecial {
             }
         }
         // a bilateral series at z = 0 has terms in z^k and z^-k without end: no power series there (the Taylor table
-        // gave z H'(0) + ..., with no constant term)
-        if let [e, x, x0, ..] = args {
+        // gave z H'(0) + ..., with no constant term). The helper has the expansion of the continuation when the
+        // numbers of upper and lower parameters agree (the negative part is then an expansion at infinity); otherwise
+        // the call stays unevaluated
+        if let [e, x, x0, n, rest @ ..] = args {
             let h = cx.heap();
             if let View::App { head, args: ea } = h.view(*e) {
                 if head == h.sym_term(h.sym("bilateral_hypergeometric_pfq")) && ea.len() == 3 && ea[2] == *x && matches!(h.view(*x0), View::Int(0)) {
-                    return Ok(Reply::Decline);
+                    if !matches!(h.view(*n), View::Int(_)) {
+                        return Ok(Reply::Decline);
+                    }
+                    let mut call = vec![*e, *x, *x0, *n];
+                    call.extend_from_slice(rest);
+                    let v = cx.eval(h.call(h.sym(HELPER), &call))?;
+                    let stuck = match h.view(v) {
+                        View::Sym(s) => &*h.sym_name(s) == NONE,
+                        View::App { head, .. } => head == h.sym_term(h.sym(HELPER)),
+                        _ => false,
+                    };
+                    return Ok(if stuck { Reply::Decline } else { Reply::Done(v) });
                 }
             }
         }

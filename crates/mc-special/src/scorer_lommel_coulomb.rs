@@ -215,9 +215,14 @@ fn lommel_t1<'h>(fx: &mut Fx<'_, '_, '_, 'h>, a: &[T<'h>]) -> R<'h> {
         return Ok(None);
     }
     if let Some((ms, real)) = crate::fast_dd::machine_args(fx, a) {
-        if let Some(v) = crate::fast_dd::lommel_t1(ms[0], ms[1], ms[2]) {
+        // a value beyond the double range (|z| near 710 and up) goes to the working-precision series
+        if let Some(v) = crate::fast_dd::lommel_t1(ms[0], ms[1], ms[2]).filter(|v| v.re.is_finite() && v.im.is_finite()) {
             return Ok(crate::fast_dd::machine_out(fx, v, real && ms[2].re.hi >= 0.0));
         }
+    }
+    // the series needs about |z| terms of growing size: beyond |z| = 4000 it is not summed (no asymptotic form here)
+    if parts(fx, z).is_some_and(|p| p.0.hypot(p.1) > 4000.0) {
+        return Ok(None);
     }
     let extra = cancel_bits(fx, z, 1.0);
     let Some((wk, xs)) = work(fx, a, extra) else { return Ok(None) };
@@ -417,6 +422,10 @@ fn lommel_t2<'h>(fx: &mut Fx<'_, '_, '_, 'h>, a: &[T<'h>]) -> R<'h> {
             }
         }
     }
+    // the series of t needs about |z| terms of growing size (as in lommel_t1)
+    if parts(fx, a[2]).is_some_and(|p| p.0.hypot(p.1) > 4000.0) {
+        return Ok(None);
+    }
     let extra = cancel_bits(fx, a[2], 2.0) + 16;
     let Some((wk, xs)) = work(fx, a, extra) else { return Ok(None) };
     let (mu, nu, z) = (xs[0], xs[1], xs[2]);
@@ -445,6 +454,14 @@ fn lommel_t2<'h>(fx: &mut Fx<'_, '_, '_, 'h>, a: &[T<'h>]) -> R<'h> {
     let c = fx.div(fx.add(&[smu, snu]), pi);
     let v = fx.add(&[fx.neg(t), fx.mul(&[p2, g1, g2, fx.add(&[bi, fx.mul(&[c, bk])])])]);
     let v = fx.eval(v)?;
+    // T = -t + (the Bessel part) cancels like e^|z|: a sum that lost its digits is no value (lommel_t2(1/2, 1/3,
+    // 1000.) was 1.1e130 from a ball of radius 8e408; the value is about 1000^(-1/2))
+    let (mt, mv) = (crate::cover::mag(fx, t), crate::cover::mag(fx, v));
+    // machine arguments: the size of the cancellation against the working precision
+    let lost = wk.machine && (!mt.is_finite() || mt > mv * 2f64.powi((wk.w as i32 - 60).min(1000)));
+    if lost {
+        return Ok(None);
+    }
     let real = wk.real && parts(fx, z).is_some_and(|p| p.0 >= 0.0);
     Ok(wk.out(fx, v, real))
 }
@@ -528,6 +545,23 @@ fn carlson_rf<'h>(fx: &mut Fx<'_, '_, '_, 'h>, a: &[T<'h>]) -> R<'h> {
         if let Some(i) = a.iter().position(|&t| zero(fx, t)) {
             let rest: Vec<T<'h>> = a.iter().enumerate().filter(|&(j, _)| j != i).map(|(_, &t)| t).collect();
             return Ok(Some(fx.mul(&[fx.rat(1, 2), fx.sym("pi"), fx.call("carlson_rk", &rest)])));
+        }
+        // R_F(x, y, y) = R_C(x, y) = arccos(sqrt(x)/sqrt(y))/(sqrt(y) sqrt(1 - x/y)) (DLMF 19.2.17-19 continued to the
+        // complex x-plane on the principal branches; the cuts of arccos and of the second root meet on x/y > 1 and
+        // cancel there) for an exact number y that is not real and <= 0 (a principal value there)
+        for (i, j, k) in [(0, 1, 2), (0, 2, 1), (1, 2, 0)] {
+            let (p, q) = (a[i], a[j]);
+            if p == q && fx.num(p).is_some() && fx.num(a[k]).is_none() {
+                let nonpos = fx.f64_of(p).is_some_and(|v| v <= 0.0);
+                if nonpos {
+                    break;
+                }
+                let (x, y) = (a[k], p);
+                let r = fx.div(fx.sqrt(x), fx.sqrt(y));
+                let num = fx.call("acos", &[r]);
+                let den = fx.mul(&[fx.sqrt(y), fx.sqrt(fx.sub(fx.int(1), fx.div(x, y)))]);
+                return Ok(Some(fx.eval(fx.div(num, den))?));
+            }
         }
         return Ok(symmetric_order(fx, "carlson_rf", a));
     }

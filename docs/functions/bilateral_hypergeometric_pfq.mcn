@@ -10,6 +10,9 @@
 # Details
 
 #% item
+# With as many upper as lower parameters the function is pFq(as, 1; bs; z) + pFq(1, 1 - bs; 1 - as; 1/z) - 1 (the two halves of the series continued): `series` at 0 and at infinity gives the power series of one half and the expansion at infinity of the other (DLMF 16.8.8, |ph(-z)| < pi), when the parameters 1, as (and 1, 1 - bs) do not differ by integers.
+
+#% item
 # With `(a)_(-n) = (-1)^n/(1 - a)_n` the sum is `(p+1)F(q)([a, 1], [b], z) + (q+1)F(p)([1 - b, 1], [1 - a], (-1)^(p - q)/z) - 1`; for `p = q` one of the two series lies outside its disk and is continued by DLMF 16.8.8.
 
 #% item

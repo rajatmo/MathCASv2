@@ -10,6 +10,9 @@
 # Details
 
 #% item
+# `series(log_integral(x), x, inf, n)` and `series(log_integral(x), x, 0, n, assumptions: x > 0)`: x sum_j j!/log(x)^(j + 1), from Ei(log x) (DLMF 6.12.2); at 0 only for x > 0 (off the positive axis Ei(log x) has the constant i pi sign(arg x)).
+
+#% item
 # `li(x)` is `exp_integral_ei(log(x))` (DLMF 6.2.8), for `x >= 0`. It has a logarithmic singularity at `x = 1`.
 
 #% item

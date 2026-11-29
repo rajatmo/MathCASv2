@@ -10,6 +10,9 @@
 # Details
 
 #% item
+# `series(coulomb_f(l, eta, r), r, inf, n)`: P sin(theta) + Q cos(theta) with theta = r - eta log(2r) - l pi/2 + arg Gamma(1 + l + i eta) (DLMF 33.11.1, 33.2.9), for r -> +inf.
+
+#% item
 # `F_l(eta, rho) = C_l(eta) rho^(l + 1) e^(-i rho) M(l + 1 - i eta, 2 l + 2, 2 i rho)` with `C_l(eta) = 2^l e^(-pi eta/2) |gamma(l + 1 + i eta)|/gamma(2 l + 2)` (DLMF 33.2.4-33.2.5); `|gamma|` continues to complex `l` and `eta` as `exp((log_gamma(l + 1 + i eta) + log_gamma(l + 1 - i eta))/2)`.
 
 #% item

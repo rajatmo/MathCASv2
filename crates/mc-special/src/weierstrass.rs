@@ -494,6 +494,12 @@ fn name_of(which: Wf) -> &'static str {
 }
 
 fn weierstrass_p<'h>(fx: &mut Fx<'_, '_, '_, 'h>, a: &[T<'h>]) -> R<'h> {
+    // p(p^-1(x)) = x for the same invariants (inverse_weierstrass_p is a value u with p(u) = x)
+    if let Some(&[x, g]) = fx.call_of(a[0], "inverse_weierstrass_p") {
+        if g == a[1] {
+            return Ok(Some(x));
+        }
+    }
     weierstrass(fx, a, Wf::P)
 }
 fn weierstrass_p_prime<'h>(fx: &mut Fx<'_, '_, '_, 'h>, a: &[T<'h>]) -> R<'h> {

@@ -356,6 +356,9 @@ fn solve_in<'h>(
     if let Some(r) = delta::definite(cx, b, f, x, lo, hi)? {
         return Ok(Some(r));
     }
+    if let Some(r) = crate::special::sinc_kernel(cx, b, f, x, lo, hi)? {
+        return Ok(Some(r));
+    }
     // the k-th derivative of an undefined function `g`: `g^(k-1)(hi) - g^(k-1)(lo)` (the fundamental theorem of
     // calculus, with `g` taken as smooth, as the unknown function of an integrand is)
     if let View::App { head, args: &[a] } = b.heap().view(f) {

@@ -46,7 +46,9 @@ pub(crate) fn sin_cos<'h>(cx: &mut NativeCx<'_, '_, 'h>, b: &Build<'h>, sin: boo
 fn uncheckable<'h>(cx: &mut NativeCx<'_, '_, 'h>, b: &Build<'h>, t: T<'h>) -> bool {
     let h = b.heap();
     // unit_box: a narrow support the truncated oscillatory quadrature over a long range may miss
-    for name in ["unit_box", "dirac_delta", "laplace_transform", "inverse_laplace_transform", "mellin_transform", "fourier_transform", "z_transform", "sum"] {
+    // the modified Lommel functions: their values at the large arguments a quadrature to infinity samples take far
+    // too long (the table entries are checked by the tests over a truncated range)
+    for name in ["unit_box", "dirac_delta", "laplace_transform", "inverse_laplace_transform", "mellin_transform", "fourier_transform", "z_transform", "sum", "lommel_t1", "lommel_t2"] {
         if !is_free(b, t, h.sym_term(h.sym(name))) {
             return true;
         }

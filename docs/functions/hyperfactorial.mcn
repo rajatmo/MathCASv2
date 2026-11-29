@@ -10,6 +10,9 @@
 # Details
 
 #% item
+# `series(hyperfactorial(x), x, inf, n)`: Glaisher's constant times x^(x^2/2 + x/2 + 1/12) e^(-x^2/4) times a series in 1/x^2 (from Gamma(x + 1)^x/G(x + 1), DLMF 5.17.5), valid for |ph x| < pi.
+
+#% item
 # Exact for non-negative integers up to 2000.
 #% item
 # Other numbers continue it as the K-function `exp(zeta'(-1, z + 1) - zeta'(-1))` (DLMF 5.17), with principal logarithms in the defining sum of the Hurwitz zeta function: real for `z >= -1` and at the integers, complex for non-integer `z < -1`; `hyperfactorial(-n)` is `(-1)^(n (n - 1)/2) hyperfactorial(n - 1)`.

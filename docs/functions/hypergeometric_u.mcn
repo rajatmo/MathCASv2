@@ -10,6 +10,9 @@
 # Details
 
 #% item
+# `limit(hypergeometric_u(a, b, x), x -> inf)` with a symbolic a is conditional_expression(0, re(a) > 0), for every b (U ~ x^-a, DLMF 13.7.3).
+
+#% item
 # `U(a, b, z)` is the solution of Kummer's equation that behaves like `z^(-a)` as `z` tends to `inf` (DLMF 13.2.6). It has a branch cut on the negative real axis.
 
 #% item

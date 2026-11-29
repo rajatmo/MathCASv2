@@ -2,7 +2,8 @@
 //! budget, and a check of every answer by differentiation.
 //!
 //! 1. **Quick table**: linearity, the base table, the rational integrator (Hermite reduction and
-//!    Lazard–Rioboo–Trager), one function of a linear argument, the derivative of an unknown function.
+//!    Lazard–Rioboo–Trager), one function of a linear argument, the derivative of an unknown function, special
+//!    functions with symbolic parameters ([`crate::special`]).
 //! 2. **The tower-based engine** (`mc-integrate`): the Risch decision procedure for towers of height one, which
 //!    answers or proves that no elementary antiderivative exists; then the parallel Risch–Norman ansatz over the
 //!    tower with the special functions as candidates (`erf`, `Ei`, `li`, `Si`, `Ci`, Fresnel, incomplete gamma,
@@ -251,7 +252,10 @@ fn quick<'h>(cx: &mut NativeCx<'_, '_, 'h>, b: &Build<'h>, f: T<'h>, x: T<'h>) -
     if let Some(r) = rational::integrate(cx, b, f, x, 1)? {
         return Ok(Some(r));
     }
-    elementary::table::single(cx, b, elementary::normalize(b, f), x)
+    if let Some(r) = elementary::table::single(cx, b, elementary::normalize(b, f), x)? {
+        return Ok(Some(r));
+    }
+    crate::special::antiderivative(cx, b, f, x)
 }
 
 /// `derivative(n)(g)(x)` integrates to `derivative(n - 1)(g)(x)` (`g(x)` for n = 1).

@@ -10,6 +10,9 @@
 # Details
 
 #% item
+# `series(hypergeometric_pfq(as, bs, z), z, inf, n)` with one more upper than lower parameter, the upper ones not differing by integers: the sum over the upper parameters of (-z)^(-a_j) times a series in 1/z (DLMF 16.8.8), valid for |ph(-z)| < pi.
+
+#% item
 # The series is the sum of `(a1)_k*...*(ap)_k/((b1)_k*...*(bq)_k)*z^k/k!` (DLMF 16.2.1). It converges everywhere for `p <= q`, in the unit disc for `p = q + 1`, and only as an asymptotic series for `p > q + 1` unless it terminates.
 
 #% item

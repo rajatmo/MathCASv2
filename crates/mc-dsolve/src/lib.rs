@@ -26,7 +26,8 @@
 //!
 //! Every explicit solution is substituted back into the equation ([`verify`]): the residual is simplified to 0, or,
 //! when that does not succeed, evaluated at random points (random values for the constants and parameters too).
-//! A solution that fails is dropped; when every method fails the call stays unevaluated. Each call has a time budget
+//! A solution that fails is dropped; when every method fails the call stays unevaluated, except that `d_solve` of
+//! a linear equation with all its values at one point answers with the `differential_root` the problem defines. Each call has a time budget
 //! and polls the stop flag.
 //!
 //! The constants are `c(1)`, `c(2)`, ... (the head given by `generated_parameters: f` instead); the conditions fix
@@ -710,6 +711,14 @@ fn d_solve<'h>(c: &mut Cx<'_, '_, '_, '_, 'h>, plain: &[T<'h>], value: bool) -> 
         None
     };
     let Some(out) = out else { return Ok(None) };
+    // d_solve only: the library asks d_solve_value whether a closed form exists
+    if value && !all.iter().any(|&e| c.stuck(e, "differential_root")) {
+        if let Out::Sols(s) = &out {
+            if s.iter().flatten().any(|&t| c.stuck(t, "differential_root")) {
+                return Ok(None);
+            }
+        }
+    }
     if value && vars.len() == 1 {
         if let (Some(target), Out::Sols(sols)) = (spec.target, &out) {
             if let Some(f) = blow_up_before(c, &all, &spec, target, sols, vars[0])? {
@@ -889,7 +898,14 @@ fn output<'h>(c: &mut Cx<'_, '_, '_, '_, 'h>, out: Out<'h>, spec: &Spec<'h>, var
         Out::Sols(s) => s,
         Out::Term(t) => return Ok(t),
     };
-    let fns = |c: &Cx<'_, '_, '_, '_, 'h>, s: &[T<'h>]| -> Vec<T<'h>> { s.iter().map(|&v| b.call("fn", &[c.list(vars), display(c, v, vars)])).collect() };
+    // a function object applied to the variables (a differential_root) is the function itself
+    let object = |c: &Cx<'_, '_, '_, '_, 'h>, v: T<'h>| match h.view(v) {
+        View::App { head, args } if args == vars && !matches!(h.view(head), View::Sym(_)) && c.free_all(head, vars) => Some(head),
+        _ => None,
+    };
+    let fns = |c: &Cx<'_, '_, '_, '_, 'h>, s: &[T<'h>]| -> Vec<T<'h>> {
+        s.iter().map(|&v| object(c, v).unwrap_or_else(|| b.call("fn", &[c.list(vars), display(c, v, vars)]))).collect()
+    };
     if value {
         let mut vals = vec![];
         for s in &sols {
@@ -1082,9 +1098,51 @@ pub(crate) fn ode_of<'h>(c: &mut Cx<'_, '_, '_, '_, 'h>, eq: T<'h>, y: T<'h>, x:
 pub(crate) fn single<'h>(c: &mut Cx<'_, '_, '_, '_, 'h>, all: &[T<'h>], y: T<'h>, x: T<'h>) -> Res<Option<Out<'h>>> {
     let Some(p) = problem(c, all, y, x) else { return Ok(None) };
     let Some(ode) = ode_of(c, p.eq, y, x)? else { return Ok(None) };
-    let Some(general) = general(c, &ode)? else { return quadrature(c, &ode, &p.conds) };
+    let Some(general) = general(c, &ode)? else {
+        if let Some(r) = quadrature(c, &ode, &p.conds)? {
+            return Ok(Some(r));
+        }
+        return holonomic(c, &ode, &p.conds);
+    };
     let yx = c.b.heap().app(y, &[x]);
     finish(c, &ode, general, &p.conds, yx)
+}
+
+/// A linear equation without a closed-form solution, with the values `y(x0), ..., y^(n-1)(x0)` at one numeric
+/// point: the solution is the function the equation and the values define, `differential_root` (which writes the
+/// equation in its normal form; a right-hand side that is not a polynomial is removed by its annihilator there).
+/// Its values come from the equation itself, so it is an answer, not the problem restated.
+fn holonomic<'h>(c: &mut Cx<'_, '_, '_, '_, 'h>, ode: &Ode<'h>, conds: &[(usize, T<'h>, T<'h>)]) -> Res<Option<Out<'h>>> {
+    let b = c.b;
+    let h = b.heap();
+    if c.depth > 0 || conds.len() != ode.n || linear::coefficients(c, ode)?.is_none() {
+        return Ok(None);
+    }
+    let x0 = conds[0].1;
+    if !c.free(x0, ode.x) || b.ar.num(x0).is_none() {
+        return Ok(None);
+    }
+    let mut orders: Vec<usize> = conds.iter().map(|k| k.0).collect();
+    orders.sort_unstable();
+    if conds.iter().any(|k| k.1 != x0) || orders != (0..ode.n).collect::<Vec<_>>() {
+        return Ok(None);
+    }
+    let (fy, fx) = (c.sym("FormalY"), c.sym("FormalX"));
+    let yk = |k: usize, at: T<'h>| if k == 0 { h.app(fy, &[at]) } else { h.app(b.derivative(&[k as i64], fy), &[at]) };
+    let pairs: Vec<(T<'h>, T<'h>)> = (0..=ode.n).map(|k| (ode.ys[k], yk(k, fx))).collect();
+    let rule = c.rule(ode.x, fx);
+    let diff = c.subst(ode.diff, &[rule])?;
+    let eq = c.equal(replace_terms(b, diff, &pairs), b.zero());
+    let mut body = vec![eq];
+    for &(k, at, v) in conds {
+        body.push(c.equal(yk(k, at), v));
+    }
+    let f = b.call("fn", &[c.list(&[fy, fx]), c.list(&body)]);
+    let root = c.ev("differential_root", &[f])?;
+    if !c.head_is(root, "differential_root") {
+        return Ok(None);
+    }
+    Ok(Some(Out::Sols(vec![vec![h.app(root, &[ode.x])]])))
 }
 
 /// `y' = f(x)` whose integral has no closed form: the solution is the integral itself, `c(1) + integrate(f(x), x)`,

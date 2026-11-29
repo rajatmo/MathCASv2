@@ -22,6 +22,7 @@ pub mod elementary;
 pub mod portfolio;
 mod natives;
 pub mod rational;
+pub mod special;
 
 use mc_calculus::common::{apply, args_of, is_free};
 use mc_calculus::term::Build;
