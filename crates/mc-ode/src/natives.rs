@@ -11,12 +11,13 @@
 //! The domain covers the range and the point of the initial conditions: the integration runs from that point to
 //! both ends (decision N3.11).
 use crate::driver::{self, End, Settings};
-use crate::events::Events;
+use crate::events::{Condition, Events};
 use crate::model::{self, Model};
 use crate::options::{self, Method, OptionError, Options};
 use crate::solution::{self, Data, Solution, Store, Value};
 use crate::parametric;
 use crate::pde;
+use crate::projection::Projection;
 use crate::system::{self, printed_name, System};
 use crate::taylor;
 use crate::util::{bad_argument, failure, mentions, number, real, rules};
@@ -92,6 +93,7 @@ fn range<'h>(
     ar: &Arith<'h, Heap>,
     r: T<'h>,
     digits: Option<u64>,
+    open: bool,
 ) -> Res<Option<(Sym, Num, Num)>> {
     // `[t, t1]`: from the initial point to t1 (the domain always covers the initial point, decision N3.11)
     let (t, a, b) = match cx.as_list(r) {
@@ -100,11 +102,43 @@ fn range<'h>(
         _ => return Ok(None),
     };
     let View::Sym(t) = cx.heap().view(t) else { return Ok(None) };
-    let (Some(a), Some(b)) = (number(cx, ar, a, digits)?, number(cx, ar, b, digits)?) else { return Ok(None) };
+    // an end at inf or -inf, where an event is to end the integration: a quarter of the largest machine time of
+    // that sign (the step limit ends it otherwise)
+    let end = |cx: &mut NativeCx<'_, '_, 'h>, e: T<'h>| -> Res<Option<Num>> {
+        let h = cx.heap();
+        let far = |s: f64| Num::Real(mc_arith::Real::Machine(s * f64::MAX / 4.0));
+        if open {
+            let inf = h.sym_term(h.sym("inf"));
+            if e == inf {
+                return Ok(Some(far(1.0)));
+            }
+            if e == cx.eval(h.call(h.sym("mul"), &[h.int(-1), inf]))? {
+                return Ok(Some(far(-1.0)));
+            }
+        }
+        number(cx, ar, e, digits)
+    };
+    let (Some(a), Some(b)) = (end(cx, a)?, end(cx, b)?) else { return Ok(None) };
     if real(&a).is_none() || real(&b).is_none() {
         return Ok(None);
     }
     Ok(Some((t, a, b)))
+}
+
+/// Whether an event is a condition (true or false) rather than a function whose zeros are the events: a negation,
+/// conjunction, disjunction, comparison or predicate `is_...`.
+fn is_condition<'h>(h: &'h Heap, g: T<'h>) -> bool {
+    match h.view(g) {
+        View::App { head, .. } => match h.view(head) {
+            View::Sym(s) => {
+                let name = h.sym_name(s);
+                matches!(name.as_str(), "not" | "and" | "or" | "xor" | "less" | "greater" | "less_equal" | "greater_equal" | "unequal")
+                    || name.starts_with("is_")
+            }
+            _ => false,
+        },
+        _ => false,
+    }
 }
 
 /// `interpolating_function("y'", [lo, hi], steps, "key")`.
@@ -157,7 +191,8 @@ impl Solve {
         let name = self.name();
         // under digits: closed initial values and ends at the working precision of the Taylor method
         let digits = opts.high_precision().then(|| taylor::digits_of(taylor_bits(opts)));
-        let Some((t, a, b)) = range(cx, ar, range_term, digits)? else { return Ok(Err(bad_argument(h, name, h.int(3)))) };
+        let open = opts.events.is_some() && digits.is_none();
+        let Some((t, a, b)) = range(cx, ar, range_term, digits, open)? else { return Ok(Err(bad_argument(h, name, h.int(3)))) };
         Ok(match system::reduce(cx, ar, eqs, ys, t, digits, params)? {
             Ok(s) => Ok((s, a, b)),
             Err(m) => Err(bad_argument(h, name, h.string(&m))),
@@ -210,14 +245,21 @@ impl Solve {
                 Err(f) => return Ok(Err(f)),
             },
         };
+        let mut proj = match opts.invariants {
+            None => None,
+            Some(e) => match self.projection(cx, &sys, e, opts)? {
+                Ok(p) => Some(p),
+                Err(f) => return Ok(Err(f)),
+            },
+        };
         let method = match opts.method {
             Method::Taylor => unreachable!("the Taylor method is high precision"),
             m => m,
         };
         let settings =
             Settings { method, tol: opts.tolerance(), hmax: opts.hmax(hi - lo), max_steps: opts.step_limit() };
-        let fwd = driver::integrate(cx, &mut model, events.as_mut(), s, &y0, hi, &settings)?;
-        let bwd = driver::integrate(cx, &mut model, events.as_mut(), s, &y0, lo, &settings)?;
+        let fwd = driver::integrate(cx, &mut model, events.as_mut(), proj.as_mut(), s, &y0, hi, &settings)?;
+        let bwd = driver::integrate(cx, &mut model, events.as_mut(), proj.as_mut(), s, &y0, lo, &settings)?;
         for run in [&fwd, &bwd] {
             if let End::NotNumeric(tp, yp) = &run.end {
                 return Ok(Err(failure(h, "not_numeric", &[h.sym_term(h.sym(name)), point(h, &sys, *tp, yp)])));
@@ -241,6 +283,18 @@ impl Solve {
         };
         let mut found = events.map(|e| e.found).unwrap_or_default();
         found.sort_by(|p, q| p.0.total_cmp(&q.0).then(p.1.cmp(&q.1)));
+        // the action of an event that stopped the integration: `e` of `throw(e, "StopIntegration")` with the
+        // variable at the event's time (`end = t` keeps that time)
+        if let Some(e) = opts.event_then {
+            for run in [&fwd, &bwd] {
+                if run.end == End::Event {
+                    let tt = h.sym_term(sys.t);
+                    let at = h.real(run.t);
+                    let e = mc_numfn::replace(h, e, &mut |u| (u == tt).then_some(at));
+                    cx.eval(e)?;
+                }
+            }
+        }
         let (sol, key, fresh) = self.keep(sol);
         let solved = Solved { sys, key, fresh, sol, events: found };
         // a blow-up or the step limit: the part computed is the solution (its domain ends where the run stopped),
@@ -292,8 +346,26 @@ impl Solve {
             return bad("no events");
         }
         let equal = h.sym_term(h.sym("equal"));
+        let conditions = items.iter().any(|&g| is_condition(h, g));
         let mut gs = Vec::with_capacity(items.len());
         for g in items {
+            if conditions {
+                // a condition, or g > 0 for a function g (the same crossings): decided on the values
+                let c = if is_condition(h, g) {
+                    g
+                } else {
+                    let g = match h.view(g) {
+                        View::App { head, args: &[l, r] } if head == equal => ar.sub(l, r),
+                        _ => g,
+                    };
+                    h.call(h.sym("greater"), &[g, h.int(0)])
+                };
+                match sys.in_state_held(cx, c)? {
+                    Ok(v) => gs.push(v),
+                    Err(m) => return bad(&m),
+                }
+                continue;
+            }
             let g = match h.view(g) {
                 View::App { head, args: &[l, r] } if head == equal => ar.sub(l, r),
                 _ => g,
@@ -305,8 +377,51 @@ impl Solve {
         }
         let m = gs.len();
         let body = cx.list(&gs);
-        let g = model::function(cx, body, &model::vars(sys), m, opts.policy)?;
-        Ok(Ok(Events::new(g, m, sys.n(), opts.event_action)))
+        let g: Box<dyn mc_numfn::NumFn<'h, f64> + 'h> = if conditions {
+            let vars: Vec<Sym> = std::iter::once(sys.t).chain(sys.state.iter().copied()).collect();
+            Box::new(Condition::new(body, vars, m))
+        } else {
+            model::function(cx, body, &model::vars(sys), m, opts.policy)?
+        };
+        let mut ev = Events::new(g, m, sys.n(), opts.event_action);
+        ev.step_begin = opts.event_step_begin;
+        ev.conditions = conditions;
+        Ok(Ok(ev))
+    }
+
+    /// The invariants of `method: [projection, "Invariants" -> [i1, ...]]` with their gradients in the state.
+    fn projection<'h>(
+        &self,
+        cx: &mut NativeCx<'_, '_, 'h>,
+        sys: &System<'h>,
+        e: T<'h>,
+        opts: &Options<'h>,
+    ) -> Res<Result<Projection<'h>, T<'h>>> {
+        let h = cx.heap();
+        let bad = |m: &str| Ok(Err(bad_argument(h, self.name(), h.string(m))));
+        let items: Vec<T<'h>> = match cx.as_list(e) {
+            Some(items) => items.to_vec(),
+            None => vec![e],
+        };
+        if items.is_empty() {
+            return bad("no invariants");
+        }
+        let mut gs = Vec::with_capacity(items.len());
+        for g in items {
+            match sys.in_state(cx, g)? {
+                Ok(v) => gs.push(v),
+                Err(m) => return bad(&m),
+            }
+        }
+        let (m, n) = (gs.len(), sys.n());
+        let body = cx.list(&gs);
+        let state: Vec<T<'h>> = sys.state.iter().map(|&s| h.sym_term(s)).collect();
+        let spec = cx.list(&state);
+        let Some(jac) = model::derivative(cx, body, spec)? else { return bad("the invariants have no derivative") };
+        let vars = model::vars(sys);
+        let g = model::function(cx, body, &vars, m, opts.policy)?;
+        let jac = model::function(cx, jac, &vars, m * n, opts.policy)?;
+        Ok(Ok(Projection::new(g, jac, m, n)))
     }
 
     /// The Taylor method under `digits:` (decision NUM.4): a fine and a coarse integration from the initial
@@ -537,7 +652,7 @@ impl Solve {
                 ys.iter().map(|&y| (h.sym_term(y), function_term(h, &solved.sol, solved.key, &h.sym_name(y)))).collect();
             rules(h, &pairs)
         };
-        if opts.events.is_some() {
+        if opts.event_list {
             let list = |items: &[T<'h>]| h.call(h.sym(names::LIST), items);
             let found: Vec<T<'h>> = solved.events.iter().map(|&(t, k)| list(&[h.real(t), h.int(k as i64 + 1)])).collect();
             let rule = h.call(h.sym(names::RULE), &[h.sym_term(h.sym("events")), list(&found)]);
@@ -572,7 +687,7 @@ impl Solve {
             return Ok(Reply::Decline);
         }
         let _scope = StopScope::enter(Some(&self.stop));
-        let (Some((t, t0, t1)), Some((x, a, b))) = (range(cx, ar, r, None)?, range(cx, ar, xr, None)?) else { return Ok(Reply::Decline) };
+        let (Some((t, t0, t1)), Some((x, a, b))) = (range(cx, ar, r, None, false)?, range(cx, ar, xr, None, false)?) else { return Ok(Reply::Decline) };
         let (af, bf) = (real(&a).expect("checked"), real(&b).expect("checked"));
         if af >= bf || x == t || x == u || t == u {
             return Ok(Reply::Decline);
@@ -796,7 +911,7 @@ fn shoot<'h>(
         for (j, &k) in sys.free.iter().enumerate() {
             y[k] = s[j];
         }
-        let run = driver::integrate(cx, model, None, start, &y, end, settings)?;
+        let run = driver::integrate(cx, model, None, None, start, &y, end, settings)?;
         if run.end != End::Done {
             return Ok(None);
         }

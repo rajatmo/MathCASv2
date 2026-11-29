@@ -16,6 +16,9 @@
 # Points (lists of numbers) are at their Euclidean distance, numbers at `abs(x - y)`, strings at their edit distance; `distance_function: f` gives the distance `f(a, b)` (which may be `inf` for no step).
 
 #% item
+# A graph given by its edges `[a -> b, ...]`: the tour through its vertices (numbered in the order they first appear) by the distances of the graph, the fewest edges between two vertices, each edge taken both ways; of the two directions of the tour, the one whose second vertex has the larger number.
+
+#% item
 # The tour is exact: dynamic programming over the subsets of the points (Bellman 1962; Held and Karp 1962), for up to 20 elements; a longer list stays unevaluated. The length is the exact sum of the distances along the tour.
 
 #% section
@@ -43,6 +46,14 @@ find_shortest_tour(["cat", "dog", "do", "cap", "dock"])
 find_shortest_tour([[0, 0], [1, 0], [1, 1], [0, 1]], 1, 4)
 #% output
 #= [3, [1, 2, 3, 4]]
+
+#% text
+# A graph given by its edges:
+
+#% cell
+find_shortest_tour([1 -> 2, 2 -> 3, 3 -> 4, 4 -> 1, 1 -> 3, 2 -> 5, 5 -> 3])
+#% output
+#= [5, [1, 4, 3, 5, 2, 1]]
 
 #% section
 # See also

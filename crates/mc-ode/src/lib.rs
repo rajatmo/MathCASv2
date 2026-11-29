@@ -32,6 +32,7 @@ mod natives;
 mod options;
 mod parametric;
 mod pde;
+mod projection;
 mod rodas;
 mod solution;
 mod step;

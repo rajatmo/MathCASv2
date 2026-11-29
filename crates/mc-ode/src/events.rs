@@ -2,10 +2,83 @@
 //! change between the ends of each accepted step and located on the step's dense output by the Illinois variant
 //! of regula falsi (decision N3.7). A crossing and a touching zero at a step end count; two crossings within one
 //! step cancel and are not seen.
+//!
+//! A condition (`method: [event_locator, "Event" -> not is_machine_number(x(t))]`) is the function 1 where it
+//! holds and -1 where not, evaluated on the state's values themselves ([`Condition`]), so that a value that left
+//! the machine range (an overflow) reaches it as `inf`. With the location at the start of the step
+//! (`"EventLocationMethod" -> "StepBegin"`) an event is placed at the start of the step in which it occurs, also of
+//! a step that failed because a value left the machine range.
 use crate::dense;
 use crate::options::EventAction;
+use mc_core::{Heap, Store, Sym, View, T};
 use mc_eval::{NativeCx, Res};
 use mc_numfn::NumFn;
+
+/// Conditions of `(t, y1, ..., yn)` as functions: each is `if(c, 1, -1)` with the variables replaced by the
+/// values (a non-finite value by `inf`, `-inf` or `indeterminate`) and evaluated.
+pub(crate) struct Condition<'h> {
+    /// the list of conditions as written in the variable and the state symbols
+    body: T<'h>,
+    vars: Vec<Sym>,
+    m: usize,
+}
+
+impl<'h> Condition<'h> {
+    pub fn new(body: T<'h>, vars: Vec<Sym>, m: usize) -> Condition<'h> {
+        Condition { body, vars, m }
+    }
+}
+
+/// The term of a machine value: a real, or `inf`, `-inf`, `indeterminate`.
+fn value_term(h: &Heap, x: f64) -> T<'_> {
+    if x.is_finite() {
+        h.real(x)
+    } else if x.is_nan() {
+        h.sym_term(h.sym("indeterminate"))
+    } else if x > 0.0 {
+        h.sym_term(h.sym("inf"))
+    } else {
+        h.call(h.sym("mul"), &[h.int(-1), h.sym_term(h.sym("inf"))])
+    }
+}
+
+impl<'h> NumFn<'h, f64> for Condition<'h> {
+    fn eval(&mut self, cx: &mut NativeCx<'_, '_, 'h>, args: &[f64], out: &mut [f64]) -> Res<bool> {
+        let h = cx.heap();
+        let vals: Vec<T<'h>> = args.iter().map(|&x| value_term(h, x)).collect();
+        let vars = &self.vars;
+        let e = mc_numfn::replace(h, self.body, &mut |u| match h.view(u) {
+            View::Sym(s) => vars.iter().position(|&v| v == s).map(|k| vals[k]),
+            _ => None,
+        });
+        let truth = |t: T<'h>| match h.view(t) {
+            View::Sym(s) if h.sym_name(s) == mc_api::names::TRUE => Some(1.0),
+            View::Sym(s) if h.sym_name(s) == mc_api::names::FALSE => Some(-1.0),
+            _ => None,
+        };
+        let v = cx.scratch(|cx| {
+            let v = cx.eval(e)?;
+            Ok(cx.as_list(v).map(|items| items.iter().map(|&t| truth(t)).collect::<Vec<_>>()))
+        })?;
+        match v {
+            Some(vs) if vs.len() == out.len() && vs.iter().all(Option::is_some) => {
+                for (o, v) in out.iter_mut().zip(vs) {
+                    *o = v.unwrap_or(-1.0);
+                }
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+
+    fn inputs(&self) -> usize {
+        self.vars.len()
+    }
+
+    fn outputs(&self) -> usize {
+        self.m
+    }
+}
 
 /// The event functions and their values at the start of the current step.
 pub(crate) struct Events<'h> {
@@ -21,6 +94,10 @@ pub(crate) struct Events<'h> {
     args: Vec<f64>,
     /// the events found so far: time and the event's index (from 0)
     pub found: Vec<(f64, usize)>,
+    /// place an event at the start of the step in which it occurs
+    pub step_begin: bool,
+    /// the event functions are conditions ([`Condition`]), which also take non-finite values
+    pub conditions: bool,
 }
 
 /// A located event: θ within the step, the event's index.
@@ -35,7 +112,32 @@ const MAX_ITERATIONS: usize = 100;
 impl<'h> Events<'h> {
     /// `m` event functions of `(t, y1, ..., yn)`.
     pub fn new(g: Box<dyn NumFn<'h, f64> + 'h>, m: usize, n: usize, action: EventAction) -> Events<'h> {
-        Events { g, m, n, action, prev: vec![0.0; m], cur: vec![0.0; m], args: vec![0.0; n + 1], found: vec![] }
+        Events {
+            g,
+            m,
+            n,
+            action,
+            prev: vec![0.0; m],
+            cur: vec![0.0; m],
+            args: vec![0.0; n + 1],
+            found: vec![],
+            step_begin: false,
+            conditions: false,
+        }
+    }
+
+    /// At a step from `t` that failed at `(tp, yp)` because a value left the machine range: the first condition that
+    /// changes from false to true there, when events are placed at the start of their step (the event is then at
+    /// `t`); `None` otherwise.
+    pub fn at_failed_step(&mut self, cx: &mut NativeCx<'_, '_, 'h>, _t: f64, tp: f64, yp: &[f64]) -> Res<Option<usize>> {
+        if !self.step_begin || !self.conditions || yp.iter().all(|v| v.is_finite()) {
+            return Ok(None);
+        }
+        let mut gs = vec![0.0; self.m];
+        if !self.eval(cx, tp, yp, &mut gs)? {
+            return Ok(None);
+        }
+        Ok((0..self.m).find(|&e| self.prev[e] < 0.0 && gs[e] > 0.0))
     }
 
     fn eval(&mut self, cx: &mut NativeCx<'_, '_, 'h>, t: f64, y: &[f64], out: &mut [f64]) -> Res<bool> {
@@ -76,6 +178,10 @@ impl<'h> Events<'h> {
             let (g0, g1) = (self.prev[e], self.cur[e]);
             // a zero at the start was the previous step's event (or the initial point)
             if g0 == 0.0 || (g0 < 0.0) == (g1 < 0.0) && g1 != 0.0 {
+                continue;
+            }
+            if self.step_begin {
+                hits.push(Hit { theta: 0.0, index: e });
                 continue;
             }
             // Illinois: regula falsi, halving the value of an end kept twice in a row

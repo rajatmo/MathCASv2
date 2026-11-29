@@ -18,6 +18,9 @@
 #% item
 # The points of each coordinate are `a + offset + k d` up to `b`.
 
+#% item
+# Bounds that are quantities give points whose coordinates are quantities, each in the unit of its lower bound (steps and offsets that are quantities are converted to it).
+
 #% section
 # Examples
 
@@ -38,6 +41,14 @@ coordinate_bounds_array([[3, 8], [-1, 2]], 1, center)
 coordinate_bounds_array([[0, 10]], into(5))
 #% output
 #= [[0], [2], [4], [6], [8], [10]]
+
+#% text
+# Bounds and steps that are quantities:
+
+#% cell
+coordinate_bounds_array([quantity([0, 1], "Meters"), quantity([0, 2], "Seconds")], [quantity(50, "Centimeters"), quantity(1, "Seconds")])
+#% output
+#= [[[quantity(0, "Meters"), quantity(0, "Seconds")], [quantity(0, "Meters"), quantity(1, "Seconds")], [quantity(0, "Meters"), quantity(2, "Seconds")]], [[quantity(1/2, "Meters"), quantity(0, "Seconds")], [quantity(1/2, "Meters"), quantity(1, "Seconds")], [quantity(1/2, "Meters"), quantity(2, "Seconds")]], [[quantity(1, "Meters"), quantity(0, "Seconds")], [quantity(1, "Meters"), quantity(1, "Seconds")], [quantity(1, "Meters"), quantity(2, "Seconds")]]]
 
 #% section
 # See also

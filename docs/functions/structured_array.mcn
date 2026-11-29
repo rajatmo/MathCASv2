@@ -1,0 +1,136 @@
+#! mathcas 2 notebook
+
+#% title
+# structured_array
+
+#% text
+# `structured_array(structure, [m, n], data)` is an m x n matrix kept by its structure: the association `data` holds the few numbers that define it, so the matrix stays small whatever its size.
+
+#% section
+# Details
+
+#% item
+# The constructors give one: `identity_matrix`, `hankel_matrix` and `toeplitz_matrix` with `target_structure: structured`; `identity_matrix`, `diagonal_matrix`, `hankel_matrix` and `toeplitz_matrix` with `target_structure: automatic` when the ordinary matrix would have more than 2^26 entries; `hilbert_matrix` with `target_structure: cauchy` or `hankel`; `rotation_matrix` with `target_structure: orthogonal` or `unitary`; `hankel_matrix` and `toeplitz_matrix` with `target_structure: symmetric`.
+
+#% item
+# The structures and their data: `identity` ("WorkingPrecision"), `diagonal` ("Diagonal", "Offset"), `toeplitz` ("ColumnVector", the first column, and "RowVector", the first row), `hankel` ("ColumnVector", the first column, and "RowVector", the last row), `cauchy` ("X" and "Y": the entry (i, j) is 1/(x_i - y_j)), and `symmetric`, `orthogonal`, `unitary` ("Matrix": the ordinary matrix, which has that property).
+
+#% item
+# `s("Properties")` lists the properties: the keys of the data, then "Properties", "Structure", "StructuredData" (the dimensions and the data), "StructuredAlgorithms" (the functions with a method for the structure) and "Summary". `s(key)` gives a property.
+
+#% item
+# `normal(s)` gives the ordinary matrix; beyond 2^26 entries it is refused for lack of memory.
+
+#% item
+# The functions of linear algebra take a structured array: `norm`, `det`, `inverse`, `dot`, `linear_solve`, `trace`, `transpose`, `matrix_exp`, `matrix_log`, `matrix_power` and others by closed forms of the structure where "StructuredAlgorithms" lists them (the 1-, inf- and Frobenius norms of a Toeplitz or Hankel matrix from prefix sums of its two vectors; the determinant of a Cauchy matrix by Cauchy's product formula), and every other function of linear algebra on the ordinary matrix when it has at most 2^22 entries. Beyond that size, a call without a method stays unevaluated.
+
+#% item
+# Arithmetic (`2*s`, `s + t`) is not done on structured arrays; use `normal` first.
+
+#% section
+# Examples
+
+#% subsection
+# Basic examples
+
+#% text
+# An identity matrix of order 10^5 and its norms:
+
+#% cell
+id = identity_matrix(10^5, target_structure: structured)
+
+#% cell
+[norm(id), norm(id, 1), norm(id, inf), norm(id, frobenius)]
+#% output
+#= [1, 1, 1, 100*10^(1/2)]
+
+#% text
+# Its properties:
+
+#% cell
+id("Properties")
+#% output
+#= ["WorkingPrecision", "Properties", "Structure", "StructuredData", "StructuredAlgorithms", "Summary"]
+
+#% cell
+id("WorkingPrecision")
+#% output
+#= inf
+
+#% text
+# A Toeplitz matrix kept by its first column and first row:
+
+#% cell
+tm = toeplitz_matrix([1, 1/3, 1/9], [1, 1/2, 1/4, 1/8], target_structure: structured)
+
+#% cell
+[tm("ColumnVector"), tm("RowVector")]
+#% output
+#= [[1, 1/3, 1/9], [1, 1/2, 1/4, 1/8]]
+
+#% cell
+normal(tm)
+#% output
+#= [[1, 1/2, 1/4, 1/8], [1/3, 1, 1/2, 1/4], [1/9, 1/3, 1, 1/2]]
+
+#% subsection
+# Scope
+
+#% text
+# Norms of a Toeplitz matrix from its two vectors, and the same norms of the ordinary matrix:
+
+#% cell
+[norm(tm, 1), norm(tm, inf), norm(tm, frobenius)]
+#% output
+#= [11/6, 25/12, (1/72)*21385^(1/2)]
+
+#% cell
+[norm(normal(tm), 1), norm(normal(tm), inf), norm(normal(tm), frobenius)]
+#% output
+#= [11/6, 25/12, (1/72)*21385^(1/2)]
+
+#% text
+# The transpose of a Toeplitz matrix swaps its vectors; products go through the ordinary matrices:
+
+#% cell
+transpose(tm)
+#% output
+#= structured_array(toeplitz, [4, 3], assoc("ColumnVector" -> [1, 1/2, 1/4, 1/8], "RowVector" -> [1, 1/3, 1/9]))
+
+#% cell
+dot(transpose(tm), tm) == dot(transpose(normal(tm)), normal(tm))
+#% output
+#= true
+
+#% text
+# A diagonal matrix of order 10^4: its determinant, trace and a product with a vector by the diagonal alone:
+
+#% cell
+dm = diagonal_matrix(range(10000), target_structure: automatic);
+
+#% cell
+[det(dm) == factorial(10000), trace(dm), norm(dm), dot(dm, constant_array(1, 10000))[10000]]
+#% output
+#= [true, 50005000, 10000, 10000]
+
+#% text
+# The determinant of the Hilbert matrix as a Cauchy matrix:
+
+#% cell
+det(hilbert_matrix(6, target_structure: cauchy)) == det(hilbert_matrix(6))
+#% output
+#= true
+
+#% text
+# A rotation is orthogonal: its inverse is its transpose:
+
+#% cell
+inverse(rotation_matrix(pi/3, target_structure: orthogonal))
+#% output
+#= structured_array(orthogonal, [2, 2], assoc("Matrix" -> [[1/2, (1/2)*3^(1/2)], [(-1/2)*3^(1/2), 1/2]]))
+
+#% section
+# See also
+
+#% text
+# `identity_matrix`, `diagonal_matrix`, `toeplitz_matrix`, `hankel_matrix`, `hilbert_matrix`, `rotation_matrix`, `normal`, `sparse_array`

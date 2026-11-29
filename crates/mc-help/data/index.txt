@@ -182,6 +182,7 @@ scaling_matrix	core	Language	scaling_matrix([s1, ..., sn]), scaling_matrix(s, v)
 distance_matrix	core	Language	distance_matrix(points), distance_matrix(a, b): the matrix of Euclidean distances
 least_squares	core	Language	least_squares(m, b): the vector x minimizing |m . x - b| (of least norm when m is rank deficient)
 drazin_inverse	core	Language	drazin_inverse(m): the Drazin inverse of the square matrix m
+structured_array	core	Language	structured_array(structure, [m, n], data): an m x n matrix kept by its structure (identity, diagonal, toeplitz, hankel, cauchy, ...), with properties s(key) and norms, products and solves by structure
 disk_matrix	core	Language	disk_matrix(r), disk_matrix(r, d): the array of ones inside the disk (ball, ellipsoid) of radius r, zeros outside
 diamond_matrix	core	Language	diamond_matrix(r), diamond_matrix(r, d): the array of ones inside the diamond of radius r, zeros outside
 box_matrix	core	Language	box_matrix(r), box_matrix(r, d): the array of ones of size 2 r + 1 per dimension
@@ -381,7 +382,7 @@ sequence_alignment	core	Lists	sequence_alignment(a, b): the runs the strings or 
 hold_complete	core	Lists	hold_complete(x, ...): x kept unevaluated
 check	core	Lists	check(x, y): the value of x, or of y when x gives a failure
 is_value	core	Lists	is_value(x): whether x has a value
-to_character_code	core	Lists	to_character_code(s): the code points of the characters of s; to_character_code(s, "UTF8"): its UTF-8 bytes ("ASCII", "ISO8859-1": the codes that fit, none for the others)
+to_character_code	core	Lists	to_character_code(s): the code points of the characters of s; to_character_code(s, "UTF8"): its UTF-8 bytes ("ASCII", "ISO8859-1", "ISO8859-7": the codes of those encodings, none for characters outside them)
 character_range	core	Lists	character_range(a, b): the characters from a to b
 up_to	core	Lists	up_to(n): at most n (in take, drop, partition, take_largest, ...)
 take_largest_by	core	Lists	take_largest_by(xs, f, n): the n elements with the largest f(x)
@@ -600,7 +601,7 @@ end_of_string	core	Strings	end_of_string: a string pattern for the end of the st
 start_of_line	core	Strings	start_of_line: a string pattern for the start of a line
 end_of_line	core	Strings	end_of_line: a string pattern for the end of a line
 word_boundary	core	Strings	word_boundary: a string pattern for a boundary between a word character and another
-to_expression	core	Strings	to_expression(s): the string read as MathCAS source and evaluated (names not resolved through modules); to_expression(s, input_form, f): the term read wrapped in f before it is evaluated
+to_expression	core	Strings	to_expression(s): the string read as MathCAS source and evaluated (names not resolved through modules); to_expression(s, input_form, f): the term read wrapped in f before it is evaluated; to_expression(s, tex_form), (s, mathml_form): a formula in TeX or MathML presentation markup
 out	core	Session	out(n): the value of numbered statement n of a notebook session; out() the last value, out(-k) the k-th previous one
 message	core	Session	message(tag, text): a warning from tag (a function's name); front ends show it apart from print output
 eval	core	Session	eval(e): the value of e; inside an argument a function holds, it marks e to be evaluated first
@@ -963,7 +964,7 @@ re_im_plot	visualisation	Plots	re_im_plot(f, [x, a, b]): the real and the imagin
 abs_arg_plot	visualisation	Plots	abs_arg_plot(f, [x, a, b]): the modulus and the argument of f plotted together
 discrete_plot	visualisation	Plots	discrete_plot(f, [n, a, b]): the values of f at n = a, a + 1, ..., b as points with stems to the axis; [n, a, b, step] or [n, [values]] for other points; discrete_plot([f1, f2], ...) several
 list_polar_plot	visualisation	Plots	list_polar_plot([r1, r2, ...]): the radii at equally spaced angles from 0; list_polar_plot([[theta, r], ...]): at the given angles
-complex_plot	visualisation	Plots	complex_plot(f, [z, z0, z1]): f over the rectangle with corners z0 and z1 by domain colouring: the hue is the argument (red for positive reals), dark near zeros, light near poles
+complex_plot	visualisation	Plots	complex_plot(f, [z, z0, z1]): f over the rectangle with corners z0 and z1 by domain colouring: the hue is the argument (red for positive reals), dark near zeros, light near poles; [z, inf]: the whole plane on the unit disk
 complex_plot3d	visualisation	Plots	complex_plot3d(f, [z, z0, z1]): the modulus of f over the rectangle as a surface, coloured by the argument
 array_plot	visualisation	Plots	array_plot(m): a matrix as cells, row 1 at the top: numbers from 0 (white) to 1 (black), colours as they are, true black (options color_function, mesh)
 matrix_plot	visualisation	Plots	matrix_plot(m): a matrix as cells coloured from blue (negative) through white to red (positive), with row and column numbers
@@ -1898,7 +1899,7 @@ crossing_count	higher	Regions	crossing_count(curve, p): the least number of cros
 region_equal	higher	Regions	region_equal(r1, r2, ...): whether the regions are the same set of points (regions of the line and plane polygons)
 region_within	higher	Regions	region_within(r1, r2): whether r2 lies inside r1
 region_disjoint	higher	Regions	region_disjoint(r1, r2, ...): whether no two of the regions have a point in common
-winding_polygon	higher	Regions	winding_polygon(curve): the region a closed curve (points, a line, a polygon) encloses by the non-zero winding rule, as a polygon
+winding_polygon	higher	Regions	winding_polygon(curve) or winding_polygon(curve, rule): the region a closed curve (points, a line, a polygon) encloses by the non-zero winding rule (or even_odd_rule, positive_rule, negative_rule, two_rule), as a polygon
 crossing_polygon	higher	Regions	crossing_polygon(curve): the region a closed curve encloses by the even-odd rule, as a polygon
 polygon_decomposition	higher	Regions	polygon_decomposition(reg): a polygon without holes (or a rectangle, triangle, box given by bounds) as a list of convex pieces polygon(corners, [1, ..., k]); polygon_decomposition(reg, triangle) as triangles
 boolean_region	higher	Regions	boolean_region(f, [r1, r2, ...]): the plane region of the points whose membership in r1, r2, ... satisfies the Boolean function f (and, or, xor, or a function of true/false)

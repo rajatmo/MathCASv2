@@ -23,6 +23,7 @@
 #![warn(missing_docs)]
 mod ctx;
 mod pattern;
+mod notation;
 mod read;
 mod regex;
 mod scan;
@@ -157,7 +158,7 @@ functions! {
     "word_boundary" => pattern::marker, 0, 0, false,
         "word_boundary: a string pattern for a boundary between a word character and another";
     "to_expression" => read::to_expression, 1, 3, true,
-        "to_expression(s): the string read as MathCAS source and evaluated (names not resolved through modules); to_expression(s, input_form, f): the term read wrapped in f before it is evaluated";
+        "to_expression(s): the string read as MathCAS source and evaluated (names not resolved through modules); to_expression(s, input_form, f): the term read wrapped in f before it is evaluated; to_expression(s, tex_form), (s, mathml_form): a formula in TeX or MathML presentation markup";
 }
 
 /// `string_delete(s, p)`: every match of `p` removed.

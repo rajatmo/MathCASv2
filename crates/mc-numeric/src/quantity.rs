@@ -97,6 +97,20 @@ const UNITS: &[(&[&str], i128, i128, bool, Dims)] = &[
     (&["AvogadroConstant"], 602_214_076_000_000_000_000_000, 1, false, [0, 0, 0, 0, 0, -1, 0]),
 ];
 
+/// Short names of products of units: (name, [(unit of the table, power)]); `quantity(19, "fps")` is
+/// `quantity(19, "Feet"/"Seconds")`.
+const COMPOUND: &[(&str, &[(&str, i64)])] = &[
+    ("fps", &[("Feet", 1), ("Seconds", -1)]),
+    ("kph", &[("Kilometers", 1), ("Hours", -1)]),
+];
+
+/// The product of units a compound short name stands for.
+fn compound<'h>(fx: &U<'_, 'h>, s: &str) -> Option<T<'h>> {
+    let (_, parts) = COMPOUND.iter().find(|e| e.0 == s)?;
+    let fs: Vec<T<'h>> = parts.iter().map(|&(n, p)| if p == 1 { fx.h.string(n) } else { fx.pow(fx.h.string(n), fx.int(p)) }).collect();
+    Some(fx.mul(&fs))
+}
+
 /// The heap and the arithmetic, all the unit analysis needs (so comparisons outside a native can use it).
 struct U<'a, 'h> {
     h: &'h Heap,
@@ -146,10 +160,13 @@ fn analyse<'h>(fx: &U<'_, 'h>, u: T<'h>, extra: &mut Vec<(String, i64)>) -> Opti
                     }
                     Some((f, dims))
                 }
-                None => {
-                    extra.push((s, 1));
-                    Some((fx.int(1), [0; 7]))
-                }
+                None => match compound(fx, &s) {
+                    Some(c) => analyse(fx, c, extra),
+                    None => {
+                        extra.push((s, 1));
+                        Some((fx.int(1), [0; 7]))
+                    }
+                },
             }
         }
         View::Int(1) => Some((fx.int(1), [0; 7])),
@@ -470,7 +487,8 @@ fn canonical_names<'h>(fx: &Fx<'_, '_, '_, 'h>, u: T<'h>) -> T<'h> {
     match fx.h.view(u) {
         View::Str(s) => match UNITS.iter().find(|e| e.0.contains(&s)) {
             Some(e) if e.0[0] != s => fx.h.string(e.0[0]),
-            _ => u,
+            Some(_) => u,
+            None => compound(&ux(fx), s).unwrap_or(u),
         },
         View::App { head, args } if head == fx.sym("mul") => {
             let xs: Vec<T<'h>> = args.iter().map(|&a| canonical_names(fx, a)).collect();

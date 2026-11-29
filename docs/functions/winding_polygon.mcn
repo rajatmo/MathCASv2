@@ -25,6 +25,14 @@ area(crossing_polygon(star))
 #% output
 #= 0.1259516575622045
 
+#% text
+# A second argument names the rule: `nonzero_rule`, `even_odd_rule`, `positive_rule`, `negative_rule`, or `two_rule` (the points the curve winds about at least twice); the names may also be strings such as `"TwoRule"`. The inner pentagon of the star:
+
+#% cell
+area(winding_polygon(star, "TwoRule"))
+#% output
+#= 0.055649171218897765
+
 #% section
 # See also
 

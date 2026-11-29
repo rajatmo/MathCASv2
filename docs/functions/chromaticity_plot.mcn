@@ -31,6 +31,14 @@ chromaticity_plot(["sRGB", "Rec2020", red, orange])
 #% output
 #= image("chromaticity_plot.files/chromaticity_plot-2.svgz")
 
+#% text
+# Of an image: the distinct colours of its pixels as points (at most 4000 of them):
+
+#% cell
+chromaticity_plot(image(table([x/8, y/8, 1 - x/8], y, range(0, 8), x, range(0, 8))))
+#% output
+#= image("chromaticity_plot.files/chromaticity_plot-3.svgz")
+
 #% section
 # See also
 

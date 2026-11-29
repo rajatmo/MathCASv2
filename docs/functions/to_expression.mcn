@@ -33,6 +33,20 @@ to_expression(string_join(["sum(k, [k, 1, ", to_string(10), "])"]))
 #% output
 #= 55
 
+#% text
+# Formulas written in TeX (`tex_form`: letters are variables, adjacent factors multiply, `\frac`, `\sqrt`, the
+# Greek letters and the elementary functions are read) and in MathML presentation markup (`mathml_form`):
+
+#% cell
+to_expression("\\frac{x}{\\sqrt{5}}", tex_form)
+#% output
+#= (1/5)*x*5^(1/2)
+
+#% cell
+to_expression("<math><msup><mi>x</mi><mn>2</mn></msup></math>", mathml_form)
+#% output
+#= x^2
+
 #% subsection
 # Possible issues
 

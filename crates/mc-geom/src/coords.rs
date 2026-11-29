@@ -91,6 +91,12 @@ pub fn perimeter<'h>(cx: &mut NativeCx<'_, '_, 'h>, a: &[T<'h>]) -> Res<Option<T
         let Some(items) = cx.as_list(specs).map(|l| l.to_vec()) else { return Ok(None) };
         let mut rs = vec![];
         for r in items {
+            // a bare parameter runs over the whole real line
+            if matches!(h.view(r), View::Sym(_)) {
+                let inf = h.sym_term(h.sym("inf"));
+                rs.push([r, e.mul(&[e.int(-1), inf]), inf]);
+                continue;
+            }
             let Some(&[v, lo, hi]) = cx.as_list(r) else { return Ok(None) };
             rs.push([v, lo, hi]);
         }
@@ -111,11 +117,15 @@ pub fn perimeter<'h>(cx: &mut NativeCx<'_, '_, 'h>, a: &[T<'h>]) -> Res<Option<T
     if ranges.len() != 2 || map.len() != 2 {
         return Ok(None);
     }
+    let inf = h.sym_term(h.sym("inf"));
+    let infinite = |cx: &mut NativeCx<'_, '_, 'h>, x: T<'h>| -> Res<bool> { Ok(cx.eval(e.f("abs", &[x]))? == inf) };
+    // the curve at an end of a parameter's range: the limit at an infinite end
     let sub = |cx: &mut NativeCx<'_, '_, 'h>, v: T<'h>, x: T<'h>| -> Res<Vec<T<'h>>> {
         let rule = e.f(mc_api::names::RULE, &[v, x]);
+        let at_inf = infinite(cx, x)?;
         let mut out = vec![];
         for &c in &map {
-            out.push(cx.eval(e.f("rewrite", &[c, rule]))?);
+            out.push(cx.eval(if at_inf { e.f("limit", &[c, rule]) } else { e.f("rewrite", &[c, rule]) })?);
         }
         Ok(out)
     };
@@ -154,7 +164,11 @@ pub fn perimeter<'h>(cx: &mut NativeCx<'_, '_, 'h>, a: &[T<'h>]) -> Res<Option<T
         // a closed curve run several times over (the astroid for theta in [0, 4 pi]): the boundary of the point set
         // is one period, the largest k <= 12 with curve(t + L/k) = curve(t)
         let mut range = *range;
-        if let Some(&[v, lo, hi]) = cx.as_list(range) {
+        let bounded = match cx.as_list(range) {
+            Some(&[_, lo, hi]) => !infinite(cx, lo)? && !infinite(cx, hi)?,
+            _ => false,
+        };
+        if let (Some(&[v, lo, hi]), true) = (cx.as_list(range), bounded) {
             let span = cx.eval(e.add(&[hi, e.mul(&[e.int(-1), lo])]))?;
             for k in (2..=12i64).rev() {
                 let step = cx.eval(e.mul(&[span, e.f(mc_api::names::POW, &[e.int(k), e.int(-1)])]))?;

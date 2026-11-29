@@ -694,7 +694,8 @@ pub(crate) fn nearest<'h>(lib: &Lib, cx: &mut NativeCx<'_, '_, 'h>, t: T<'h>, ar
 }
 
 /// `pick(xs, sel)`: the elements of `xs` where `sel` (of the same shape) is `true`; `pick(xs, sel, p)`: where the
-/// element of `sel` matches the pattern `p`. Nested lists are picked from element by element.
+/// element of `sel` matches the pattern `p`. Nested lists are picked from element by element; a selector that
+/// matches `p` as a whole picks all of `xs`.
 pub(crate) fn pick<'h>(lib: &Lib, cx: &mut NativeCx<'_, '_, 'h>, _t: T<'h>, args: &[T<'h>]) -> Res<Reply<'h>> {
     let h = cx.heap();
     let (xs, sel, p) = match *args {
@@ -709,6 +710,12 @@ pub(crate) fn pick<'h>(lib: &Lib, cx: &mut NativeCx<'_, '_, 'h>, _t: T<'h>, args
         },
         None => None,
     };
+    // the selector as a whole matching the pattern picks the whole of xs (an atom included)
+    if let Some(mm) = m.as_mut() {
+        if mm.matches(cx, sel)? {
+            return Ok(Reply::Done(xs));
+        }
+    }
     Ok(match pick_in(cx, &mut m, xs, sel, 0)? {
         Some(v) => Reply::Done(v),
         None => Reply::Decline,
@@ -1550,6 +1557,7 @@ pub(crate) fn to_character_code<'h>(lib: &Lib, cx: &mut NativeCx<'_, '_, 'h>, t:
         Unicode,
         Utf8,
         Max(u32),
+        Greek,
     }
     let (s, enc) = match *args {
         [s] => (s, Enc::Unicode),
@@ -1558,6 +1566,7 @@ pub(crate) fn to_character_code<'h>(lib: &Lib, cx: &mut NativeCx<'_, '_, 'h>, t:
             View::Str(e) if e == "UTF8" || e == "UTF-8" => (s, Enc::Utf8),
             View::Str(e) if e == "ASCII" => (s, Enc::Max(127)),
             View::Str(e) if e == "ISO8859-1" || e == "ISOLatin1" => (s, Enc::Max(255)),
+            View::Str(e) if e == "ISO8859-7" || e == "ISOLatinGreek" => (s, Enc::Greek),
             _ => return Ok(Reply::Decline),
         },
         _ => return Ok(Reply::Decline),
@@ -1568,6 +1577,7 @@ pub(crate) fn to_character_code<'h>(lib: &Lib, cx: &mut NativeCx<'_, '_, 'h>, t:
             Enc::Unicode => s.chars().map(|c| h.int(c as i64)).collect(),
             Enc::Utf8 => s.bytes().map(|b| h.int(b as i64)).collect(),
             Enc::Max(m) => s.chars().map(|c| if (c as u32) <= m { h.int(c as i64) } else { none }).collect(),
+            Enc::Greek => s.chars().map(|c| iso8859_7(c).map_or(none, |b| h.int(b as i64))).collect(),
         }
     };
     if let View::Str(s) = h.view(s) {
@@ -1582,6 +1592,30 @@ pub(crate) fn to_character_code<'h>(lib: &Lib, cx: &mut NativeCx<'_, '_, 'h>, t:
         out.push(cx.list(&codes(&s)));
     }
     Ok(Reply::Done(cx.list(&out)))
+}
+
+/// The byte of `c` in ISO/IEC 8859-7 (Latin/Greek, 2003 edition), `None` if it has none: bytes up to 0xA0 and the
+/// Latin-1 punctuation kept at A6-A9, AB-AD, B0-B3, B7, BB, BD are the code points themselves; the Greek letters
+/// and tonos signs at B4-FE are the code points U+0384-U+03CE less 0x2D0; A1, A2, A4, A5, AA and AF are quotes,
+/// the euro and drachma signs, the ypogegrammeni and the horizontal bar.
+fn iso8859_7(c: char) -> Option<u8> {
+    let u = c as u32;
+    let latin = [0xA3, 0xA6, 0xA7, 0xA8, 0xA9, 0xAB, 0xAC, 0xAD, 0xB0, 0xB1, 0xB2, 0xB3, 0xB7, 0xBB, 0xBD];
+    let special = [(0x2018, 0xA1), (0x2019, 0xA2), (0x20AC, 0xA4), (0x20AF, 0xA5), (0x037A, 0xAA), (0x2015, 0xAF)];
+    if u <= 0xA0 || latin.contains(&u) {
+        return Some(u as u8);
+    }
+    if let Some(&(_, b)) = special.iter().find(|&&(cp, _)| cp == u) {
+        return Some(b);
+    }
+    // U+0384..U+03CE less the unassigned positions (bytes B7, BB, BD hold Latin-1 signs; D2 is unassigned)
+    if (0x0384..=0x03CE).contains(&u) {
+        let b = u - 0x2D0;
+        if ![0xB7, 0xBB, 0xBD, 0xD2].contains(&b) {
+            return Some(b as u8);
+        }
+    }
+    None
 }
 
 /// `character_range(a, b)`: the characters from `a` to `b` (one-character strings or code points), as strings.

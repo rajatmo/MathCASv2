@@ -13,7 +13,7 @@
 # Details
 
 #% item
-# Units are strings such as `"Meters"`, `"Feet"`, `"Seconds"`, `"Kilograms"`, `"Newtons"`, and products and powers of them.
+# Units are strings such as `"Meters"`, `"Feet"`, `"Seconds"`, `"Kilograms"`, `"Newtons"`, and products and powers of them; short names such as `"ft"` are written by the full name, and `"fps"` and `"kph"` stand for `"Feet"/"Seconds"` and `"Kilometers"/"Hours"`.
 
 #% item
 # Sums convert to the smallest of their units; products and powers multiply magnitudes and units; units that cancel give a number.
@@ -115,6 +115,14 @@ normal(quantity(8, "PartsPerMillion"))
 quantity(3, "Meters") + quantity(1, "Seconds")
 #% output
 #! failure(incompatible_units)
+
+#% text
+# A short name of a product of units:
+
+#% cell
+quantity(19, "fps")
+#% output
+#= quantity(19, "Feet"/"Seconds")
 
 #% section
 # See also

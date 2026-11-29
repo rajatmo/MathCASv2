@@ -4,7 +4,9 @@
 //!
 //! `matrix_function(f, m)`: a diagonal matrix maps its diagonal; a triangular matrix with distinct
 //! diagonal entries uses Parlett's recurrence (exact for exact entries); a matrix of machine numbers with a
-//! complete set of eigenvectors is V f(D) V^-1; otherwise f(m) is p(m) for the polynomial p interpolating f and its
+//! complete set of eigenvectors is V f(D) V^-1; a rational matrix whose characteristic polynomial is squarefree with
+//! an irreducible factor of degree 5 or more has its entries as root sums (the Lagrange-Sylvester form, `by_root_sums`);
+//! otherwise f(m) is p(m) for the polynomial p interpolating f and its
 //! derivatives at the eigenvalues with their multiplicities (Newton's divided differences, confluent for repeated
 //! eigenvalues; derivatives by `d`). Exact results are simplified entry by entry.
 use mc_api::{Store, View, T};
@@ -168,6 +170,87 @@ fn interpolate<'h>(fx: &mut Fx<'_, '_, '_, 'h>, f: T<'h>, m: &M<'h>) -> Res<Opti
     Ok(Some(acc))
 }
 
+/// f(m) for a matrix of rational numbers whose characteristic polynomial p is squarefree with an irreducible factor
+/// of degree 5 or more (eigenvalues only as root objects, where divided differences in them grow without bound): the
+/// Lagrange-Sylvester form f(m) = sum over the roots r of p of f(r) q(m, r)/p'(r), where q(x, r) = p(x)/(x - r) =
+/// sum_k x^k h_k(r) and h_k(r) = sum_{j > k} c_j r^(j - k - 1) for p = sum_j c_j x^j (Higham, Functions of
+/// Matrices, 2008, sec. 1.2.2). With u = 1/p' modulo p (p is squarefree, so p' is invertible modulo p) and
+/// U_k = u h_k mod p, entry (a, b) is root_sum(x => p(x), x => f(x) R(x)) with R = sum_k (m^k)_ab U_k, a
+/// polynomial of degree below n with rational coefficients. `None` for other matrices, and for a singular one.
+fn by_root_sums<'h>(fx: &mut Fx<'_, '_, '_, 'h>, f: T<'h>, m: &M<'h>) -> Res<Option<M<'h>>> {
+    let n = m.len();
+    let rational = |fx: &Fx<'_, '_, '_, 'h>, t: T<'h>| fx.num(t).is_some_and(|v| v.is_exact() && v.as_real().is_some());
+    if n < 5 || !m.iter().flatten().all(|&t| rational(fx, t)) {
+        return Ok(None);
+    }
+    // the bound variable of the sums: x for a function named by a symbol (log, exp, sqrt), else a private name that
+    // a lambda f cannot capture
+    let x = if matches!(fx.h.view(f), View::Sym(_)) { fx.sym("x") } else { fx.sym("matrix_function·x") };
+    let p = fx.eval(fx.call("characteristic_polynomial", &[to_term(fx, m), x]))?;
+    let cl = fx.eval(fx.call("coefficient_list", &[p, x]))?;
+    let Some(c) = fx.as_list(cl).map(|c| c.to_vec()) else { return Ok(None) };
+    if c.len() != n + 1 || is_zero(fx, c[0]) {
+        return Ok(None);
+    }
+    let fl = fx.eval(fx.call("factor_list", &[p]))?;
+    let Some(fs) = fx.as_list(fl) else { return Ok(None) };
+    let mut big = false;
+    for &g in fs {
+        let Some(&[g, e]) = fx.as_list(g) else { return Ok(None) };
+        if fx.num(g).is_some() {
+            continue;
+        }
+        if fx.int_of(e) != Some(1) {
+            return Ok(None);
+        }
+        let gl = fx.eval(fx.call("coefficient_list", &[g, x]))?;
+        big |= fx.as_list(gl).is_some_and(|l| l.len() >= 6);
+    }
+    if !big {
+        return Ok(None);
+    }
+    // u = 1/p' modulo p
+    let dp = fx.eval(fx.call("d", &[p, x]))?;
+    let eg = fx.eval(fx.call("polynomial_extended_gcd", &[dp, p, x]))?;
+    let Some(&[g, st]) = fx.as_list(eg) else { return Ok(None) };
+    let Some(&[s, _]) = fx.as_list(st) else { return Ok(None) };
+    if fx.num(g).is_none_or(|v| v.is_zero()) {
+        return Ok(None);
+    }
+    let u = fx.div(s, g);
+    let mut us = Vec::with_capacity(n);
+    for k in 0..n {
+        let h: Vec<T<'h>> = (k + 1..=n).map(|j| fx.mul(&[c[j], fx.pow(x, fx.int((j - k - 1) as i64))])).collect();
+        let prod = fx.call("expand", &[fx.mul(&[u, fx.add(&h)])]);
+        us.push(fx.eval(fx.call("polynomial_remainder", &[prod, p, x]))?);
+        fx.tick(n as u64)?;
+    }
+    let fxv = apply(fx, f, x)?;
+    let pf = fx.call("fn", &[fx.list(&[x]), p]);
+    let mut pw = identity(fx, n);
+    let mut sums: M<'h> = vec![vec![fx.int(0); n]; n];
+    for (k, uk) in us.iter().enumerate() {
+        for a in 0..n {
+            for b in 0..n {
+                sums[a][b] = fx.add(&[sums[a][b], fx.mul(&[pw[a][b], *uk])]);
+            }
+        }
+        if k + 1 < n {
+            pw = evaluated(fx, matmul(fx, &pw, m))?;
+        }
+        fx.tick((n * n) as u64)?;
+    }
+    let mut out = sums;
+    for row in out.iter_mut() {
+        for e in row.iter_mut() {
+            let r = fx.eval(fx.call("expand", &[*e]))?;
+            let g = fx.call("fn", &[fx.list(&[x]), fx.mul(&[fxv, r])]);
+            *e = fx.eval(fx.call("root_sum", &[pf, g]))?;
+        }
+    }
+    Ok(Some(out))
+}
+
 /// V f(D) V^-1 for a matrix of machine numbers with a complete set of eigenvectors.
 fn by_eigenvectors<'h>(fx: &mut Fx<'_, '_, '_, 'h>, f: T<'h>, m: &M<'h>) -> Res<Option<M<'h>>> {
     let n = m.len();
@@ -216,6 +299,12 @@ fn matrix_function<'h>(fx: &mut Fx<'_, '_, '_, 'h>, f: T<'h>, mt: T<'h>) -> R<'h
     }
     if r.is_none() && machine {
         r = by_eigenvectors(fx, f, &m)?;
+    }
+    if r.is_none() && !machine {
+        // the root_sum form is final: its entries are not simplified further
+        if let Some(rs) = by_root_sums(fx, f, &m)? {
+            return Ok(Some(to_term(fx, &rs)));
+        }
     }
     if r.is_none() {
         r = interpolate(fx, f, &m)?;

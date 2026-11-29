@@ -10,22 +10,22 @@
 # Details
 
 #% item
-# An item is a cost (payoff 1), `[payoff, cost]` or `[payoff, cost, max_count]`, or a list of rules with the keys "Payoff", "Cost" and "MaxCount".
+# An item is a cost (payoff 1), `[payoff, cost]` or `[payoff, cost, max_count]`, or a list of rules or an association with the keys "Payoff", "Cost" and "MaxCount" (a key with the value `missing()` counts as absent).
 
 #% item
-# Items given as an association or as a list of `name -> item` rules give the counts in the same form.
+# Items given as an association or as a list of `name -> item` rules give the counts in the same form; items given as the rows of a dataset give the list of counts in the order of the rows.
 
 #% item
 # The problem is solved exactly by dynamic programming over the costs (decimal costs are scaled to integers); a capacity above 200000 scaled units leaves the call unevaluated.
 
 #% item
-# Several optimal solutions exist often; one of them is returned.
+# When several count vectors reach the largest payoff, the result is the largest of them in lexicographic order: as many of the first item as an optimal solution allows, then of the second, and so on.
 
 #% item
 # `knapsack_solve(items, [max_payoff, max_cost])` and `knapsack_solve(items, [max_payoff, max_cost, max_count])` bound the total payoff, the total cost and the total number of items (`inf` for no bound); the bounds may also be given as rules or an association with the keys "MaxTotalPayoff", "MaxTotalCost" and "MaxTotalCount".
 
 #% item
-# With several bounds the counts are one choice that reaches the largest payoff within every bound (when several do, the first one found); when no bound limits the count of some item the call stays unevaluated. Payoffs and costs that are quantities are taken in the unit of their bound.
+# With several bounds the counts reach the largest payoff within every bound, by the same rule when several do; when no bound limits the count of some item the call stays unevaluated. Payoffs and costs that are quantities are taken in the unit of their bound.
 
 #% section
 # Examples
@@ -60,6 +60,11 @@ knapsack_solve([["Payoff" -> 4, "Cost" -> 12], ["Payoff" -> 5, "Cost" -> 13, "Ma
 
 #% subsection
 # Scope
+
+#% cell
+knapsack_solve([[6, 8], [3, 4, 5], [4, 6]], 30)
+#% output
+#= [3, 0, 1]
 
 #% cell
 knapsack_solve([[3, 2, 7], [2, 1, 5]], [15, 10, 5])

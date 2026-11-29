@@ -89,6 +89,27 @@ fn key_drop_from(held a: Sym, k) = {
   }
 }
 
+# key_drop_from(x[i], k), associate_to(x[i], r): the same for an association that is a part of the value of a symbol;
+# that part is set
+fn key_drop_from(held p: Head[part], k) = {
+  let v = eval(p)
+  if not is_assoc(v) then failure(argument, key_drop_from, 1)
+  else {
+    let w = key_drop(v, if is_list(k) then k else [k])
+    set(p, w)
+    w
+  }
+}
+fn associate_to(held p: Head[part], r) = {
+  let v = eval(p)
+  if not is_assoc(v) then failure(argument, associate_to, 1)
+  else {
+    let w = join(v, if is_assoc(r) then r else assoc(if is_list(r) then r else [r]))
+    set(p, w)
+    w
+  }
+}
+
 # --- uncertain vectors ---
 
 # whether s is a nonempty list of non-list entries

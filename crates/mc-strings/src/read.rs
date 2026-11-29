@@ -11,14 +11,21 @@ use crate::ctx::{charge, take, Lib};
 use mc_core::{Store, View, T};
 use mc_eval::{NativeCx, Reply, Res};
 
+/// A notation's translation of a formula to MathCAS source (an error with its reason).
+type Translate = fn(&str) -> Result<String, String>;
+
 /// `to_expression(s)`.
 pub(crate) fn to_expression<'h>(lib: &Lib, cx: &mut NativeCx<'_, '_, 'h>, t: T<'h>, args: &[T<'h>]) -> Res<Reply<'h>> {
     let h = cx.heap();
     // to_expression(s, form, f): the term read wrapped in f before it is evaluated (`quote` keeps it unevaluated);
-    // the form must be input_form, the only syntax there is (P9B.4)
+    // the form is input_form (P9B.4), tex_form or mathml_form (formulas in those notations, `notation`)
+    let mut notation: Option<Translate> = None;
     if let Some(&form) = args.get(1) {
-        if !matches!(h.view(form), View::Sym(f) if h.sym_name(f) == "input_form") {
-            return Ok(Reply::Decline);
+        match h.view(form) {
+            View::Sym(f) if h.sym_name(f) == "input_form" => {}
+            View::Sym(f) if h.sym_name(f) == "tex_form" => notation = Some(crate::notation::tex_to_source),
+            View::Sym(f) if h.sym_name(f) == "mathml_form" => notation = Some(crate::notation::mathml_to_source),
+            _ => return Ok(Reply::Decline),
         }
     }
     let (s, wrap) = match *args {
@@ -26,7 +33,18 @@ pub(crate) fn to_expression<'h>(lib: &Lib, cx: &mut NativeCx<'_, '_, 'h>, t: T<'
         [s, _, f] => (s, Some(f)),
         _ => return Ok(Reply::Decline),
     };
-    let src = take!(lib.string(h, t, s, 1));
+    let text = take!(lib.string(h, t, s, 1));
+    let translated;
+    let src = match notation {
+        None => text,
+        Some(read) => match read(text) {
+            Ok(s) => {
+                translated = s;
+                translated.as_str()
+            }
+            Err(msg) => return Ok(Reply::Done(lib.fail(h, h.sym("syntax"), &[h.string(&msg)]))),
+        },
+    };
     // reading is linear in the text (a few times a copy)
     charge(cx, src.len().saturating_mul(4))?;
     match mc_syntax::read(h, src) {

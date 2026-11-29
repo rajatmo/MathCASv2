@@ -69,6 +69,16 @@ pub(crate) struct Options<'h> {
     pub events: Option<T<'h>>,
     /// `event_action: stop | record`
     pub event_action: EventAction,
+    /// whether the result lists the events found (`events:`; not under `method: [event_locator, ...]`)
+    pub event_list: bool,
+    /// `method: [event_locator, ...]` whose event action is `throw(e, "StopIntegration")`: `e`, evaluated with the
+    /// variable at the time of the event after the integration stopped there
+    pub event_then: Option<T<'h>>,
+    /// `"EventLocationMethod" -> "StepBegin"`: an event is placed at the start of the step in which it occurs
+    pub event_step_begin: bool,
+    /// `method: [projection, "Invariants" -> [i1, ...]]`: the invariants, kept at their initial values by projecting
+    /// the state after every step
+    pub invariants: Option<T<'h>>,
     /// `compile: auto | true | false`: when the right-hand side is compiled
     pub policy: Policy,
     /// `evaluation_monitor: f`, `step_monitor: f`: called with the time of every evaluation of the right-hand side
@@ -112,6 +122,10 @@ pub(crate) fn split<'a, 'h>(
         method: Method::Auto,
         events: None,
         event_action: EventAction::Stop,
+        event_list: false,
+        event_then: None,
+        event_step_begin: false,
+        invariants: None,
         policy: Policy::default(),
         monitors: mc_numfn::Monitors::default(),
     };
@@ -166,8 +180,16 @@ pub(crate) fn split<'a, 'h>(
                 Some(x) if x > 0.0 && x <= 1.0 => o.max_step_fraction = Some(x),
                 _ => return Err(bad()),
             },
-            "method" => o.method = symbol(v).and_then(|s| Method::from_name(&s)).ok_or_else(bad)?,
-            "events" => o.events = Some(v),
+            "method" => match h.view(v) {
+                View::App { head, args: items } if head == h.sym_term(h.sym(names::LIST)) => {
+                    method_list(h, items, &mut o).ok_or_else(bad)?
+                }
+                _ => o.method = symbol(v).and_then(|s| Method::from_name(&s)).ok_or_else(bad)?,
+            },
+            "events" => {
+                o.events = Some(v);
+                o.event_list = true;
+            }
             "event_action" => {
                 o.event_action = match symbol(v).as_deref() {
                     Some("stop") => EventAction::Stop,
@@ -187,6 +209,72 @@ pub(crate) fn split<'a, 'h>(
         }
     }
     Ok((rest, o))
+}
+
+/// A method given with its settings, `[name, "Setting" -> value, ...]` (rules or delayed rules, string keys):
+/// `[event_locator, "Event" -> g, "EventAction" -> a, "EventLocationMethod" -> m, "Method" -> base]` and
+/// `[projection, "Invariants" -> [i1, ...], "Method" -> base]`. The event is `events: [g]`; its action is
+/// `"StopIntegration"` or `throw(e, "StopIntegration")` (e is evaluated at the event); the location method
+/// `"StepBegin"` places the event at the start of its step, any other the located crossing. `None` for a list of
+/// another form, or a setting or value not known.
+fn method_list<'h>(h: &'h Heap, items: &[T<'h>], o: &mut Options<'h>) -> Option<()> {
+    let (&name, settings) = items.split_first()?;
+    let View::Sym(name) = h.view(name) else { return None };
+    let name = h.sym_name(name);
+    let rule = h.sym_term(h.sym(names::RULE));
+    let delayed = h.sym_term(h.sym(names::RULE_DELAYED));
+    let mut pairs = vec![];
+    for &r in settings {
+        match h.view(r) {
+            View::App { head, args: &[k, v] } if head == rule || head == delayed => match h.view(k) {
+                View::Str(k) => pairs.push((k.to_string(), v)),
+                _ => return None,
+            },
+            _ => return None,
+        }
+    }
+    let get = |k: &str| pairs.iter().find(|p| p.0 == k).map(|p| p.1);
+    let known = |ks: &[&str]| pairs.iter().all(|p| ks.contains(&p.0.as_str()));
+    if let Some(m) = get("Method") {
+        o.method = match h.view(m) {
+            View::Sym(s) => Method::from_name(&h.sym_name(s))?,
+            _ => return None,
+        };
+    }
+    match name.as_str() {
+        "event_locator" => {
+            if !known(&["Event", "EventAction", "EventLocationMethod", "Method"]) {
+                return None;
+            }
+            o.events = Some(get("Event")?);
+            o.event_action = EventAction::Stop;
+            let stop = |t: T<'h>| matches!(h.view(t), View::Str(s) if s == "StopIntegration");
+            match get("EventAction") {
+                None => {}
+                Some(a) if stop(a) => {}
+                Some(a) => match h.view(a) {
+                    View::App { head, args: &[e, tag] } if head == h.sym_term(h.sym("throw")) && stop(tag) => {
+                        o.event_then = Some(e);
+                    }
+                    _ => return None,
+                },
+            }
+            o.event_step_begin = match get("EventLocationMethod").map(|m| h.view(m)) {
+                None => false,
+                Some(View::Str(s)) => s == "StepBegin",
+                Some(View::Sym(_)) => false,
+                Some(_) => return None,
+            };
+        }
+        "projection" => {
+            if !known(&["Invariants", "Method"]) {
+                return None;
+            }
+            o.invariants = Some(get("Invariants")?);
+        }
+        _ => return None,
+    }
+    Some(())
 }
 
 /// A goal in digits: a non-negative real number, or `inf`.

@@ -59,6 +59,15 @@ impl<'h> System<'h> {
     /// `expr` in the variable and the state symbols: `y^(d)(t)` becomes the state symbol for d below the order
     /// and the right-hand side's expression for the highest derivative. `Err` for other uses of the unknowns.
     pub fn in_state(&self, cx: &mut NativeCx<'_, '_, 'h>, expr: T<'h>) -> Res<Result<T<'h>, Refusal>> {
+        Ok(match self.in_state_held(cx, expr)? {
+            Ok(e) => Ok(cx.eval(e)?),
+            Err(m) => Err(m),
+        })
+    }
+
+    /// [`System::in_state`] without evaluating the result (a condition such as `not is_machine_number(x(t))` would
+    /// be decided on the state symbols themselves).
+    pub fn in_state_held(&self, cx: &mut NativeCx<'_, '_, 'h>, expr: T<'h>) -> Res<Result<T<'h>, Refusal>> {
         let h = cx.heap();
         let ys: Vec<Sym> = self.unknowns.iter().map(|u| u.sym).collect();
         let derivative = h.sym_term(h.sym("derivative"));
@@ -80,7 +89,7 @@ impl<'h> System<'h> {
         if mentions(cx, swapped, &ys)? {
             return Ok(Err("an unknown must be applied to the variable".into()));
         }
-        Ok(Ok(cx.eval(swapped)?))
+        Ok(Ok(swapped))
     }
 
     /// The size of the state.

@@ -13,6 +13,9 @@
 # Exact coordinates give exact results; symbolic ones give formulas.
 
 #% item
+# The measure of an implicit region with machine-number coefficients is computed numerically: in the plane by Gauss-Legendre panels across x and the lengths along y found by bisection (good to about 1e-8 relative for smooth boundaries); in space by Gauss-Legendre panels across x and y, good to about 1e-4 relative (the cross-section lengths have square-root ends at the boundary of the shadow of the solid, which the panels do not resolve). An exact closed form found by the cylindrical decomposition is accepted only when it agrees with that estimate.
+
+#% item
 # A degenerate primitive is the set it actually is: a triangle with equal or collinear corners is the segment between its outermost corners, a tetrahedron with coplanar corners the convex polygon they span, a polygon whose corners lie on one line a segment, a line with equal ends, or a disk, ball, circle or sphere of radius 0, a point. Its measure is the one of the dimension it has: `area` and `volume` of a lower-dimensional region are 0.
 
 #% section

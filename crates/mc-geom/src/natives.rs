@@ -39,12 +39,21 @@ pub fn install(k: &mut Kernel, h: &Heap) {
         })
     });
     reg("region_member", region_member);
-    reg("region_measure", |cx, a| measure_of(cx, a, None));
-    reg("area", |cx, a| match lens(cx, a, 1)? {
+    reg("region_measure", |cx, a| match each_region(cx, "region_measure", a) {
         Some(r) => Ok(r),
-        None => measure_of(cx, a, Some(2)),
+        None => measure_of(cx, a, None),
     });
-    reg("volume", |cx, a| measure_of(cx, a, Some(3)));
+    reg("area", |cx, a| match each_region(cx, "area", a) {
+        Some(r) => Ok(r),
+        None => match lens(cx, a, 1)? {
+            Some(r) => Ok(r),
+            None => measure_of(cx, a, Some(2)),
+        },
+    });
+    reg("volume", |cx, a| match each_region(cx, "volume", a) {
+        Some(r) => Ok(r),
+        None => measure_of(cx, a, Some(3)),
+    });
     reg("arc_length", |cx, a| measure_of(cx, a, Some(1)));
     reg("region_centroid", region_centroid);
     reg("region_bounds", region_bounds);
@@ -126,7 +135,20 @@ pub fn install(k: &mut Kernel, h: &Heap) {
         }
         match crate::coords::perimeter(cx, a)? {
             Some(t) => Ok(Reply::Done(t)),
-            None => crate::construct::perimeter(cx, a),
+            None => match crate::construct::perimeter(cx, a)? {
+                // an implicit region bounded by a curve r = R(theta) about some centre: numerically
+                Reply::Decline => {
+                    if let [t] = a {
+                        if let Some(reg @ Region::Implicit { .. }) = read(cx, *t) {
+                            if let Some(v) = implicit_perimeter(cx, &reg)? {
+                                return Ok(Reply::Done(cx.heap().real(v)));
+                            }
+                        }
+                    }
+                    Ok(Reply::Decline)
+                }
+                other => Ok(other),
+            },
         }
     });
     reg("circumsphere", crate::construct::circumsphere);
@@ -168,6 +190,20 @@ pub fn install(k: &mut Kernel, h: &Heap) {
     let rest = || Attributes { hold: mc_eval::Hold::Rest, ..Attributes::default() };
     k.register(h.sym("mesh_region"), rest(), Box::new(Fun(|cx, a| crate::mesh::construct(cx, "mesh_region", a))));
     k.register(h.sym("boundary_mesh_region"), rest(), Box::new(Fun(|cx, a| crate::mesh::construct(cx, "boundary_mesh_region", a))));
+}
+
+/// `name([r1, r2, ...])` of a list of regions (each a region term, not a list: a list of points is one region):
+/// the list of `name(r_k)`.
+fn each_region<'h>(cx: &mut NativeCx<'_, '_, 'h>, name: &str, a: &[T<'h>]) -> Option<Reply<'h>> {
+    let h = cx.heap();
+    let [l] = a else { return None };
+    let items = cx.as_list(*l)?.to_vec();
+    if items.is_empty() || !items.iter().all(|&x| cx.as_list(x).is_none() && matches!(h.view(x), View::App { .. }) && read(cx, x).is_some()) {
+        return None;
+    }
+    let f = h.sym(name);
+    let parts: Vec<T<'h>> = items.iter().map(|&x| h.call(f, &[x])).collect();
+    Some(Reply::Again(cx.list(&parts)))
 }
 
 /// Is the unevaluated `region_union` or `region_difference` bounded (`None`: not such a
@@ -1223,6 +1259,238 @@ fn numeric_bounds<'h>(cx: &mut NativeCx<'_, '_, 'h>, r: &Region<'h>) -> Res<Opti
     }
 }
 
+/// The perimeter of a bounded plane implicit region given by one inequality, when the region is star-shaped about
+/// a point c (the origin, the centre of its box, or the mean of its sampled points, the first that works): along
+/// each ray from c the region is one segment [0, R(theta)], and its boundary is the curve r = R(theta), of length
+/// the integral of sqrt(R^2 + R'^2) over [0, 2 pi]. R is found on each ray by sampling (400 points) and bisection
+/// (60 halvings); R' = -R (grad f . t) / (grad f . u) by implicit differentiation (u the ray's direction, t the
+/// direction of increasing theta); the integral by adaptive Gauss-Kronrod 7-15 (Kronrod, "Nodes and weights of
+/// quadrature formulas", 1965) on 256 panels, each split until its error estimate is below its share of 1e-13 of
+/// the total or below 1e-14 of the total. The result is good to about 1e-11 relative where the rays meet the
+/// boundary transversally; where R falls to 0 like a square root (a lemniscate) the zero is placed only to a rounding
+/// of theta, which costs about sqrt(1e-16): 1e-8 relative is reached there (2.4e-9 for the lemniscate). A
+/// ray along which the region is not one segment from c, or a jump of R, gives `None`, and so does a region not
+/// found bounded.
+fn implicit_perimeter<'h>(cx: &mut NativeCx<'_, '_, 'h>, r: &Region<'h>) -> Res<Option<f64>> {
+    let h = cx.heap();
+    let e = E { h };
+    let Region::Implicit { cond, vars } = r else { return Ok(None) };
+    if vars.len() != 2 {
+        return Ok(None);
+    }
+    let (Some((f, false)), Some(vs)) = (sign_function(h, *cond), syms(h, vars)) else { return Ok(None) };
+    let Some(b) = numeric_bounds(cx, r)? else { return Ok(None) };
+    if b.iter().any(|x| !x.0.is_finite() || !x.1.is_finite()) || b.iter().any(|x| x.1 - x.0 <= 0.0) {
+        return Ok(None);
+    }
+    let fx = cx.eval(e.f("d", &[f, vars[0]]))?;
+    let fy = cx.eval(e.f("d", &[f, vars[1]]))?;
+    let mut fun = compiled(cx, f, &vs)?;
+    let mut gx = compiled(cx, fx, &vs)?;
+    let mut gy = compiled(cx, fy, &vs)?;
+    let scale = (b[0].1 - b[0].0).max(b[1].1 - b[1].0);
+    let mut out = [0.0];
+    // candidate centres: the origin, the centre of the box, the mean of the sampled points inside
+    let mut centres = vec![[0.0, 0.0], [0.5 * (b[0].0 + b[0].1), 0.5 * (b[1].0 + b[1].1)]];
+    let (mut sx, mut sy, mut k) = (0.0, 0.0, 0.0);
+    for i in 0..=40 {
+        for j in 0..=40 {
+            let p = [b[0].0 + (b[0].1 - b[0].0) * i as f64 / 40.0, b[1].0 + (b[1].1 - b[1].0) * j as f64 / 40.0];
+            if fun.eval(cx, &p, &mut out)? && out[0] >= 0.0 {
+                sx += p[0];
+                sy += p[1];
+                k += 1.0;
+            }
+        }
+    }
+    if k > 0.0 {
+        centres.push([sx / k, sy / k]);
+    }
+    'centre: for c in centres {
+        // the centre must be in the region (or on its boundary)
+        if !(fun.eval(cx, &c, &mut out)? && out[0] >= -1e-12 * (1.0 + out[0].abs())) {
+            continue;
+        }
+        let reach = [b[0].0, b[0].1].iter().flat_map(|&x| [b[1].0, b[1].1].map(move |y| (x - c[0]).hypot(y - c[1]))).fold(0.0f64, f64::max) * 1.05 + 1e-9 * scale;
+        // R(theta), or None when the ray does not meet the region in one segment from the centre
+        let mut radial = |cx: &mut NativeCx<'_, '_, 'h>, th: f64| -> Res<Option<(f64, f64)>> {
+            let (u0, u1) = (th.cos(), th.sin());
+            let n = 400;
+            let mut inside = |cx: &mut NativeCx<'_, '_, 'h>, t: f64| -> Res<bool> { Ok(fun.eval(cx, &[c[0] + t * u0, c[1] + t * u1], &mut out)? && out[0] >= 0.0) };
+            let mut last_in = 0usize;
+            let mut gap = false;
+            for i in 1..=n {
+                let t = reach * i as f64 / n as f64;
+                if inside(cx, t)? {
+                    if gap {
+                        return Ok(None);
+                    }
+                    last_in = i;
+                } else {
+                    gap = true;
+                }
+            }
+            if last_in == n {
+                return Ok(None);
+            }
+            // the crossing in (t_last_in, t_last_in + step)
+            let (mut lo, mut hi) = (reach * last_in as f64 / n as f64, reach * (last_in + 1) as f64 / n as f64);
+            if last_in == 0 {
+                lo = 0.0;
+                if !inside(cx, 0.5 * hi)? {
+                    // the ray leaves at once: no point of the region along it but the centre
+                    let mut a = 0.0;
+                    let mut z = hi;
+                    for _ in 0..60 {
+                        let m = 0.5 * (a + z);
+                        if inside(cx, m)? {
+                            a = m;
+                        } else {
+                            z = m;
+                        }
+                    }
+                    if a == 0.0 {
+                        return Ok(Some((0.0, 0.0)));
+                    }
+                    lo = a;
+                    hi = z;
+                }
+            }
+            for _ in 0..60 {
+                let m = 0.5 * (lo + hi);
+                if inside(cx, m)? {
+                    lo = m;
+                } else {
+                    hi = m;
+                }
+            }
+            let rr = 0.5 * (lo + hi);
+            if rr <= 1e-14 * scale {
+                return Ok(Some((0.0, 0.0)));
+            }
+            let p = [c[0] + rr * u0, c[1] + rr * u1];
+            let (ok1, ax) = (gx.eval(cx, &p, &mut out)?, out[0]);
+            let (ok2, ay) = (gy.eval(cx, &p, &mut out)?, out[0]);
+            let radial_part = ax * u0 + ay * u1;
+            if !ok1 || !ok2 || radial_part == 0.0 || !radial_part.is_finite() {
+                return Ok(None);
+            }
+            let tangential = ax * -u1 + ay * u0;
+            let dr = -rr * tangential / radial_part;
+            Ok(Some((rr, (rr * rr + dr * dr).sqrt())))
+        };
+        // a first estimate of the total for the tolerance
+        let tau = std::f64::consts::TAU;
+        let rough = {
+            let mut s = 0.0;
+            for i in 0..256 {
+                let Some((_, v)) = radial(cx, tau * (i as f64 + 0.5) / 256.0)? else { continue 'centre };
+                s += v * tau / 256.0;
+            }
+            s
+        };
+        // the panels, split where R changes between 0 and positive values (located by bisection, the split on the
+        // side where R = 0)
+        let mut knots = vec![];
+        let mut prev: Option<(f64, bool)> = None;
+        for i in 0..=256 {
+            let th = tau * i as f64 / 256.0;
+            let Some((rr, _)) = radial(cx, th)? else { continue 'centre };
+            let zero = rr == 0.0;
+            if let Some((t0, z0)) = prev {
+                if z0 != zero {
+                    let (mut lo, mut hi) = (t0, th);
+                    for _ in 0..60 {
+                        let mid = 0.5 * (lo + hi);
+                        let Some((rm, _)) = radial(cx, mid)? else { continue 'centre };
+                        if (rm == 0.0) == z0 {
+                            lo = mid;
+                        } else {
+                            hi = mid;
+                        }
+                    }
+                    knots.push(if z0 { lo } else { hi });
+                }
+            }
+            knots.push(th);
+            prev = Some((th, zero));
+        }
+        // Gauss-Kronrod 7-15 nodes and weights on [-1, 1]
+        const XK: [f64; 8] = [0.991_455_371_120_812_6, 0.949_107_912_342_758_5, 0.864_864_423_359_769_1, 0.741_531_185_599_394_4, 0.586_087_235_467_691_1, 0.405_845_151_377_397_2, 0.207_784_955_007_898_5, 0.0];
+        const WK: [f64; 8] = [0.022_935_322_010_529_22, 0.063_092_092_629_978_55, 0.104_790_010_322_250_2, 0.140_653_259_715_525_9, 0.169_004_726_639_267_9, 0.190_350_578_064_785_4, 0.204_432_940_075_298_9, 0.209_482_141_084_728];
+        const WG: [f64; 4] = [0.129_484_966_168_869_7, 0.279_705_391_489_276_7, 0.381_830_050_505_118_9, 0.417_959_183_673_469_4];
+        // where R falls to 0 the integrand may have a square-root singularity (R ~ sqrt(theta - theta0), as for a
+        // lemniscate): a panel with R = 0 at one end only is integrated in u with theta = end + (other - end) u^2,
+        // which makes the integrand smooth
+        let mut panel = |cx: &mut NativeCx<'_, '_, 'h>, a: f64, z: f64| -> Res<Option<(f64, f64, f64, f64)>> {
+            let (Some((ra, _)), Some((rz, _))) = (radial(cx, a)?, radial(cx, z)?) else { return Ok(None) };
+            // (an end where R is not 0 but tiny next to the other end counts too: a knot just past theta0)
+            let from = if ra < 1e-3 * rz {
+                Some((a, z))
+            } else if rz < 1e-3 * ra {
+                Some((z, a))
+            } else {
+                None
+            };
+            let (m, w) = (0.5 * (a + z), 0.5 * (z - a));
+            let (mut k, mut g) = (0.0, 0.0);
+            let (mut r_lo, mut r_hi) = (f64::INFINITY, 0.0f64);
+            for i in 0..15 {
+                let (x, wk, wg) = if i < 7 {
+                    (-XK[i], WK[i], if i % 2 == 1 { WG[i / 2] } else { 0.0 })
+                } else if i == 7 {
+                    (0.0, WK[7], WG[3])
+                } else {
+                    (XK[14 - i], WK[14 - i], if (14 - i) % 2 == 1 { WG[(14 - i) / 2] } else { 0.0 })
+                };
+                let (th, jac) = match from {
+                    // u = (x + 1)/2 in [0, 1]; d theta = 2 (other - end) u du = (other - end) u dx
+                    Some((e0, e1)) => {
+                        let u = 0.5 * (x + 1.0);
+                        (e0 + (e1 - e0) * u * u, (e1 - e0).abs() * u / w)
+                    }
+                    None => (m + w * x, 1.0),
+                };
+                let Some((rr, v)) = radial(cx, th)? else { return Ok(None) };
+                r_lo = r_lo.min(rr);
+                r_hi = r_hi.max(rr);
+                k += wk * v * jac;
+                g += wg * v * jac;
+            }
+            Ok(Some((w * k, (w * (k - g)).abs(), r_lo, r_hi)))
+        };
+        let mut stack: Vec<(f64, f64, u32)> = knots.windows(2).rev().filter(|k| k[1] > k[0]).map(|k| (k[0], k[1], 0)).collect();
+        let mut total = 0.0;
+        let mut evals = 0usize;
+        let tol = 1e-13 * rough.max(1e-300);
+        while let Some((a, z, depth)) = stack.pop() {
+            evals += 1;
+            if evals.is_multiple_of(64) {
+                cx.tick(1)?;
+            }
+            if evals > 40_000 {
+                return Ok(None);
+            }
+            let Some((v, err, r_lo, r_hi)) = panel(cx, a, z)? else { continue 'centre };
+            // a panel is done when its error is below its share of the tolerance, or below 1e-14 of the total
+            // (where R tends to 0 its rounding error grows like 1/R, and the panels there are narrow)
+            if err <= tol * (z - a) / tau || err <= 0.1 * tol || depth >= 45 {
+                // a jump of R inside a panel that cannot be split further: a radial piece of boundary
+                if depth >= 45 && err > tol && r_hi - r_lo > 1e-6 * scale {
+                    continue 'centre;
+                }
+                total += v;
+            } else {
+                let m = 0.5 * (a + z);
+                stack.push((m, z, depth + 1));
+                stack.push((a, m, depth + 1));
+            }
+        }
+        return Ok(Some(total));
+    }
+    Ok(None)
+}
+
 /// The measure of an implicit region of one or two dimensions given by inequalities: the lengths of the
 /// intervals where it holds (by sampling and bisection), and in the plane those lengths integrated over x
 /// (Gauss-Legendre on many panels).
@@ -1274,7 +1542,8 @@ fn implicit_measure<'h>(cx: &mut NativeCx<'_, '_, 'h>, r: &Region<'h>) -> Res<Op
     }
     if vars.len() == 3 {
         // the volume: Gauss-Legendre on panels across x and y, the length of the set along z bisected (good to
-        // about a part in a thousand)
+        // about 1e-4 relative: measured 1.6e-5 for the ball, 2.9e-5 for x^4 + y^4 + z^4 <= 1, 9.3e-5 for the ball
+        // cut by z >= x^2; the lengths have square-root ends at the rim of the solid's shadow)
         const X3: [f64; 5] = [-0.906_179_845_938_664, -0.538_469_310_105_683, 0.0, 0.538_469_310_105_683, 0.906_179_845_938_664];
         const W3: [f64; 5] = [0.236_926_885_056_189, 0.478_628_670_499_366, 0.568_888_888_888_889, 0.478_628_670_499_366, 0.236_926_885_056_189];
         let panels = 40;

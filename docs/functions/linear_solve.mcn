@@ -24,6 +24,9 @@
 #% item
 # Machine systems are solved by Gaussian elimination with pivoting; no warning is given when the matrix is ill-conditioned.
 
+#% item
+# `linear_solve(m)` is the operator form: it stays as it is, and `linear_solve(m)(b)` gives `linear_solve(m, b)`, for a matrix that is not square too.
+
 #% section
 # Examples
 

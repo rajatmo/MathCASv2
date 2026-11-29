@@ -289,6 +289,15 @@ fn nl_qm_null_space(m) = {
 rule row_reduce(m_) := nl_qm_row_reduce(m) when is_matrix(m) and nl_qm_ok(m)
 rule null_space(m_) := nl_qm_null_space(m) when is_matrix(m) and nl_qm_ok(m)
 rule rank(m_) := rank(nl_qm_split(m)[1]) when is_matrix(m) and nl_qm_ok(m)
+# pseudo_inverse(m) of a matrix of quantities with one unit per column, m = a diag(u): when a has full column rank,
+# m^+ = (m^H m)^-1 m^H = diag(1/u) a^+, and so with one unit for every column; row j of m^+ is in the unit 1/u_j.
+# Other cases (rank-deficient with mixed units) have no unit-consistent pseudo-inverse and stay.
+fn nl_qm_pinv(m) = {
+  let s = nl_qm_split(m)
+  let p = pseudo_inverse(s[1])
+  if is_matrix(p) then map(j => map(x => nl_qm_make(x, 1/s[2][j]), p[j]), range(length(s[2]))) else null
+}
+rule pseudo_inverse(m_) := nl_qm_pinv(m) when is_matrix(m) and nl_qm_ok(m) and (rank(nl_qm_split(m)[1]) == length(m[1]) or length(union(nl_qm_split(m)[2])) == 1) and nl_qm_pinv(m) !== null
 # unit_convert of a list of quantities: each one (in SI base units, or in the unit given)
 rule unit_convert(xs_) := map(x => unit_convert(x), xs) when is_list(xs) and length(xs) > 0 and every(xs, nl_qm_is)
 rule unit_convert(xs_, u_) := map(x => unit_convert(x, u), xs) when is_list(xs) and length(xs) > 0 and every(xs, nl_qm_is) and not is_list(u)
@@ -439,6 +448,38 @@ fn img_convert(img, s) = {
   else if c == 3 then image(map(row => map(px => 0.299*px[1] + 0.587*px[2] + 0.114*px[3], row), d))
   else failure(unsupported, color_convert, s)
 }
+# the colour of one pixel (a list of samples: gray, gray and alpha, RGB, RGB and alpha)
+fn img_pixel_colour(px) = {
+  let c = length(px)
+  if c <= 2 then gray_level(px[1]) else rgb_color(px[1], px[2], px[3])
+}
+# color_distance(img, c), color_distance(c, img): the gray image of the colour difference of each pixel from c (by the
+# formula of distance_function); the samples of an image lie in [0, 1], so larger differences are drawn as 1
+rule color_distance(img_, c_, opts___) := img_distance_image(img, c, opts) when img_is_image(img) and is_color(c)
+rule color_distance(c_, img_, opts___) := img_distance_image(img, c, opts) when img_is_image(img) and is_color(c)
+fn img_distance_image(img, c, opts) = {
+  let d = image_data(img)
+  image(map(row => map(x => min(1, max(0, x)), apply(color_distance, join([map(img_pixel_colour, row), c], opts))), d))
+}
+# chromaticity_plot(img): the chromaticity diagram with the distinct colours of the image's pixels as points (at most
+# 4000 of them, evenly spaced in the sorted list of distinct colours)
+rule chromaticity_plot(img_, opts___) := apply(chromaticity_plot, join([img_distinct_colours(img, 4000)], opts)) when img_is_image(img)
+fn img_distinct_colours(img, m) = {
+  let cs = union(flatten(image_data(img), 1))
+  let k = length(cs)
+  map(img_pixel_colour, if k <= m then cs else map(i => cs[i], range(1, k, ceiling(k/m))))
+}
+
+# --- nearest among colours ---
+# Colours are compared by a perceptual colour difference: CIEDE2000 (Sharma, Wu and Dalal, "The CIEDE2000
+# color-difference formula: implementation notes, supplementary test data, and mathematical observations", Color
+# Res. Appl. 30, 2005) unless distance_function names another formula of color_distance ("CIE76", "CIE94", "CMC",
+# "DeltaL", "DeltaC", "DeltaH"); the search itself is nearest's, with the difference as its distance function.
+fn img_colours(l) = is_list(l) and length(l) > 0 and every(l, is_color)
+rule nearest(l_, c_) := nearest(l, c, distance_function: (a, b) => color_distance(a, b, distance_function: "CIE2000")) when img_colours(l) and is_color(c)
+rule nearest(l_, c_, k_) := nearest(l, c, k, distance_function: (a, b) => color_distance(a, b, distance_function: "CIE2000")) when img_colours(l) and is_color(c)
+rule nearest(l_, c_, distance_function: f_) := nearest(l, c, distance_function: (a, b) => color_distance(a, b, distance_function: f)) when img_colours(l) and is_color(c) and is_string(f)
+rule nearest(l_, c_, k_, distance_function: f_) := nearest(l, c, k, distance_function: (a, b) => color_distance(a, b, distance_function: f)) when img_colours(l) and is_color(c) and is_string(f)
 
 # --- structuring matrices (kernels of image processing) ---
 
@@ -863,13 +904,17 @@ rule asech(x_) := im*acos(1/x) when not is_atom(x) and head(x) === centered_inte
 # ls_is_rule(r): whether r is a rule a -> b
 fn ls_is_rule(r) = head(r) === head(0 -> 0)
 
+# ls_is_dataset(d): whether d is a dataset (its rows d[1], d[2], ... are associations; the counts of items given as a
+# dataset are a list in the order of its rows)
+fn ls_is_dataset(d) = not is_atom(d) and head(d) === dataset
+
 # ls_item(it): [payoff, cost, maximal count] of a knapsack item: a number is a cost with payoff 1; a list is
 # [payoff, cost] or [payoff, cost, maximal count]; a list of rules or an association has the keys "Payoff", "Cost"
 # and "MaxCount"
 fn ls_item(it) = {
   if is_assoc(it) then ls_item(map(k => k -> lookup(it, k), keys(it)))
   else if is_list(it) and length(it) > 0 and every(it, r => ls_is_rule(r)) then {
-    let get = (k, d) => { let hit = select(it, r => first(r) == k); if length(hit) == 0 then d else last(hit[1]) }
+    let get = (k, d) => { let hit = select(it, r => first(r) == k and not is_match(last(r), missing(___))); if length(hit) == 0 then d else last(hit[1]) }
     [get("Payoff", 1), get("Cost", 1), get("MaxCount", inf)]
   }
   else if is_list(it) then [it[1], it[2], if length(it) >= 3 then it[3] else inf]
@@ -878,7 +923,10 @@ fn ls_item(it) = {
 
 # knapsack_solve(items, cap): the counts of each item that maximize the total payoff within the total cost cap
 # (an unbounded or bounded integer knapsack by dynamic programming over the scaled costs); items given as an
-# association or a list of rules give the counts the same way
+# association or a list of rules give the counts the same way. Tie rule: of several optimal count vectors the
+# largest in lexicographic order (as many of the first item as an optimum allows, then of the second, ...): the
+# tables hold the best payoff of the items k, ..., m within each cost, so the counts are read off from the first
+# item on, each the largest count that still reaches the optimum.
 fn ls_knap(its, cap) = {
   let rawcost = map(t => if is_inexact(t[2]) then rationalize(t[2]) else t[2], its)
   let sc = fold((a, c) => lcm(a, denominator(c)), 1, rawcost)
@@ -887,48 +935,56 @@ fn ls_knap(its, cap) = {
   let m = length(its)
   if not every(w, c => is_integer(c) and c > 0) or cp > 200000 then null
   else {
-    var table = [constant_array(0, cp + 1)]
-    for i in range(m) {
-      let prev = last(table)
+    # tabs[k][c + 1]: the best payoff of the items k, ..., m within the cost c (tabs[m + 1] is all zero)
+    var tabs = [constant_array(0, cp + 1)]
+    for t in range(m) {
+      let i = m + 1 - t
+      let nxt = first(tabs)
       let wi = w[i]
       let pay = its[i][1]
       let mx = min(its[i][3], floor(cp/wi))
-      table = append(table, map(c => max(map(k => prev[c - k*wi + 1] + k*pay, range(0, min(mx, floor(c/wi))))), range(0, cp)))
+      tabs = prepend(tabs, map(c => max(map(k => nxt[c - k*wi + 1] + k*pay, range(0, min(mx, floor(c/wi))))), range(0, cp)))
     }
     var c = cp
     var out = constant_array(0, m)
-    for t in range(m) {
-      let i = m + 1 - t
+    for i in range(m) {
       let wi = w[i]
-      let target = table[i + 1][c + 1]
+      let target = tabs[i][c + 1]
       let mx = min(its[i][3], floor(c/wi))
-      let ks = select(range(0, mx), k => table[i][c - k*wi + 1] + k*its[i][1] == target)
-      let k = if i == m then first(ks) else last(ks)
+      let k = last(select(range(0, mx), k => tabs[i + 1][c - k*wi + 1] + k*its[i][1] == target))
       out[i] = k
       c = c - k*wi
     }
     out
   }
 }
-fn ls_knap_items(items) = if is_assoc(items) then map(k => ls_item(lookup(items, k)), keys(items)) else map(t => ls_item(if ls_is_rule(t) then last(t) else t), items)
+fn ls_knap_items(items) = if ls_is_dataset(items) then map(k => ls_item(items[k]), range(length(items))) else if is_assoc(items) then map(k => ls_item(lookup(items, k)), keys(items)) else map(t => ls_item(if ls_is_rule(t) then last(t) else t), items)
 fn ls_knap_ok(its, cap) = {
   let rawcost = map(t => if is_inexact(t[2]) then rationalize(t[2]) else t[2], its)
   let sc = fold((a, c) => lcm(a, denominator(c)), 1, rawcost)
   length(its) > 0 and every(its, t => is_numeric(t[1]) and is_numeric(t[2]) and n(t[2]) > 0) and floor(cap*sc) <= 200000
 }
 fn ls_knap_result(items, res) =
-  if is_assoc(items) then association_thread(keys(items), res)
+  if ls_is_dataset(items) then res
+  else if is_assoc(items) then association_thread(keys(items), res)
   else if every(items, t => ls_is_rule(t)) then map(i => first(items[i]) -> res[i], range(length(items)))
   else res
-rule knapsack_solve(items_, cap_) := ls_knap_result(items, ls_knap(ls_knap_items(items), cap)) when (is_list(items) or is_assoc(items)) and is_numeric(cap) and ls_knap_ok(ls_knap_items(items), cap)
+rule knapsack_solve(items_, cap_) := ls_knap_result(items, ls_knap(ls_knap_items(items), cap)) when (is_list(items) or is_assoc(items) or ls_is_dataset(items)) and is_numeric(cap) and ls_knap_ok(ls_knap_items(items), cap)
 
 # knapsack_solve(items, caps) with several bounds: caps is [max total payoff, max total cost] or [max total payoff,
 # max total cost, max total count] (inf for no bound), or rules or an association with the keys "MaxTotalPayoff",
 # "MaxTotalCost" and "MaxTotalCount". The largest total payoff within all bounds, by dynamic programming over the
-# reachable (cost, payoff, count) totals of the items taken so far, each total keeping up to two count vectors
-# that reach it; the counts are one count vector that reaches the largest payoff (the first found, when several
-# do); when no bound limits some item the call stays unevaluated. Inexact numbers are taken as the rationals they
-# are, so equal totals are recognised exactly.
+# reachable (cost, payoff, count) totals of the items taken so far, each total keeping the count vector largest in
+# lexicographic order that reaches it (the items still to come see only the totals, so that prefix is the largest
+# of every completion); the counts are, of the vectors that reach the largest payoff, the largest in lexicographic
+# order (the tie rule of the one-bound form); when no bound limits some item the call stays unevaluated. Inexact
+# numbers are taken as the rationals they are, so equal totals are recognised exactly.
+fn ls_lex_greater(a, b) = {
+  var res = null
+  for i in range(length(a)) { if res === null and a[i] != b[i] then res = a[i] > b[i] }
+  res === true
+}
+fn ls_lex_max(vs) = fold((a, v) => if ls_lex_greater(v, a) then v else a, first(vs), rest(vs))
 fn ls_knap_caps(caps) = {
   if is_assoc(caps) then ls_knap_caps(map(k => k -> lookup(caps, k), keys(caps)))
   else if every(caps, r => ls_is_rule(r)) then {
@@ -968,8 +1024,9 @@ fn ls_knap_multi(its0, caps0) = {
           let m = key[3] + k
           if (cc === inf or c <= cc) and (pc === inf or p <= pc) and m <= nc then {
             let nk = ls_kst(c, p, m)
-            let old = if key_exists(next, nk) then lookup(next, nk) else []
-            next = append(next, nk -> take(join(old, map(v => append(v, k), vs)), up_to(2)))
+            let cand = append(vs[1], k)
+            let keep = if key_exists(next, nk) and not ls_lex_greater(cand, lookup(next, nk)[1]) then lookup(next, nk) else [cand]
+            next = append(next, nk -> keep)
           }
         }
       }
@@ -981,13 +1038,13 @@ fn ls_knap_multi(its0, caps0) = {
     let ks = keys(states)
     let best = max(map(k => k[2], ks))
     let vs = flatten(map(k => lookup(states, k), select(ks, k => k[2] == best)), 1)
-    if length(vs) >= 1 then vs[1] else null
+    if length(vs) >= 1 then ls_lex_max(vs) else null
   }
 }
 fn ls_knap_multi_ok(its, caps) = length(its) > 0 and length(caps) == 3 and every(its, t => is_numeric(t[1]) and is_numeric(t[2]) and n(t[1]) >= 0 and n(t[2]) >= 0 and (t[3] === inf or is_integer(t[3]))) and every(caps, c => c === inf or (is_numeric(c) and n(c) >= 0))
 fn ls_knap_its(items, caps) = ls_knap_plain_items(ls_knap_items(items), ls_knap_caps(caps))
 fn ls_knap_cps(caps) = ls_knap_plain_caps(ls_knap_caps(caps))
-rule knapsack_solve(items_, caps_) := ls_knap_result(items, ls_knap_multi(ls_knap_its(items, caps), ls_knap_cps(caps))) when (is_list(items) or is_assoc(items)) and ((is_list(caps) and length(caps) >= 2 and length(caps) <= 3) or is_assoc(caps)) and ls_knap_multi_ok(ls_knap_its(items, caps), ls_knap_cps(caps)) and ls_knap_multi(ls_knap_its(items, caps), ls_knap_cps(caps)) !== null
+rule knapsack_solve(items_, caps_) := ls_knap_result(items, ls_knap_multi(ls_knap_its(items, caps), ls_knap_cps(caps))) when (is_list(items) or is_assoc(items) or ls_is_dataset(items)) and ((is_list(caps) and length(caps) >= 2 and length(caps) <= 3) or is_assoc(caps)) and ls_knap_multi_ok(ls_knap_its(items, caps), ls_knap_cps(caps)) and ls_knap_multi(ls_knap_its(items, caps), ls_knap_cps(caps)) !== null
 
 # --- the domain of the primes ---
 
@@ -2213,3 +2270,384 @@ fn lo_bb(f0, conds0, xs, ints, depth) = {
 fn na_source(x) = if head(x) === numeric_array or head(x) === byte_array then normal(x) else x
 rule numeric_array(xs_, ty_, mode_) := numeric_array(numeric_array_values(na_source(xs), ty, mode), ty) when is_string(ty) and (mode === clip_and_coerce or mode === round or mode === coerce) and is_list(na_source(xs))
 rule numeric_array(xs_, ty_) := numeric_array(numeric_array_values(na_source(xs), ty, coerce), ty) when is_string(ty) and (head(xs) === numeric_array or head(xs) === byte_array) and is_list(na_source(xs))
+
+# --- structured arrays: matrices kept by their structure (docs/functions/structured_array.mcn) ---
+# structured_array(structure, [m, n], data): the m x n matrix given by its structure and the association data of the
+# structure's own properties:
+#   identity     "WorkingPrecision" -> p                     ones on the main diagonal (p = inf: exact ones)
+#   diagonal     "Diagonal" -> v, "Offset" -> k              v on the k-th diagonal (k > 0 above the main one)
+#   toeplitz     "ColumnVector" -> c, "RowVector" -> r       entry (i, j) c[i - j + 1] for i >= j, else r[j - i + 1]
+#   hankel       "ColumnVector" -> c, "RowVector" -> r       first column c, last row r, constant antidiagonals
+#   cauchy       "X" -> x, "Y" -> y                          entry (i, j) 1/(x[i] - y[j])
+#   symmetric, orthogonal, unitary   "Matrix" -> a          the dense matrix a, known to have that property
+# The constructors give one with target_structure: structured (identity, Toeplitz, Hankel), with a named structure
+# (hilbert_matrix: cauchy or hankel; rotation_matrix: orthogonal or unitary; Hankel and Toeplitz: symmetric), and
+# with target_structure: automatic when the dense matrix would pass the dense limit (2^26 entries). The functions of
+# linear algebra take it: by its structure where a method is listed in its "StructuredAlgorithms" (closed forms in
+# O(m + n)), otherwise on the dense matrix when that has at most 2^22 entries; beyond, the call stays.
+fn ls_is_sa(s) = not is_atom(s) and head(s) === structured_array and length(s) == 3 and is_list(s[2]) and length(s[2]) == 2 and is_assoc(s[3])
+fn ls_sa_any(xs) = some(xs, ls_is_sa)
+fn ls_sa_get(s, k) = lookup(s[3], k)
+fn ls_sa_square(s) = s[2][1] == s[2][2]
+fn ls_sa_cells(d) = d[1]*d[2]
+# the dense form is built for the fallback only up to 2^22 entries (a test without effects: it is read in the
+# conditions of rules; the dense builders refuse what does not fit in the memory left)
+fn ls_sa_fits(s) = ls_sa_cells(s[2]) <= 2^22
+fn ls_sa_fits_all(xs) = every(select(xs, ls_is_sa), ls_sa_fits)
+fn ls_sa_numbers(v) = every(v, is_numeric)
+fn ls_sa(kind, dims, rules) = structured_array(kind, dims, assoc(rules))
+fn ls_sa_exact_identity(s) = ls_is_sa(s) and s[1] === identity and ls_sa_get(s, "WorkingPrecision") === inf
+fn ls_sa_diag0(s) = ls_is_sa(s) and s[1] === diagonal and ls_sa_get(s, "Offset") == 0 and ls_sa_square(s) and length(ls_sa_get(s, "Diagonal")) == s[2][1]
+fn ls_sa_identity(dims) = ls_sa(identity, dims, ["WorkingPrecision" -> inf])
+fn ls_sa_diagonal(v, k, dims) = ls_sa(diagonal, dims, ["Diagonal" -> v, "Offset" -> k])
+
+# the dense matrix
+fn ls_sa_dense(s) = {
+  let k = s[1]
+  let d = s[2]
+  if k === identity then (if ls_sa_get(s, "WorkingPrecision") === inf then identity_matrix(d) else n(identity_matrix(d), ls_sa_get(s, "WorkingPrecision")))
+  else if k === diagonal then diagonal_matrix(ls_sa_get(s, "Diagonal"), ls_sa_get(s, "Offset"), d)
+  else if k === toeplitz then toeplitz_matrix(ls_sa_get(s, "ColumnVector"), ls_sa_get(s, "RowVector"))
+  else if k === hankel then hankel_matrix(ls_sa_get(s, "ColumnVector"), ls_sa_get(s, "RowVector"))
+  else if k === cauchy then { let x = ls_sa_get(s, "X"); let y = ls_sa_get(s, "Y"); map(a => map(b => 1/(a - b), y), x) }
+  else ls_sa_get(s, "Matrix")
+}
+rule normal(s_) := (if ls_sa_cells(s[2]) <= 2^26 and 16*ls_sa_cells(s[2]) <= memory_available() then ls_sa_dense(s) else failure(limit, memory, s[2])) when ls_is_sa(s)
+
+# the properties: the structure's own, then the general ones
+fn ls_sa_general() = ["Properties", "Structure", "StructuredData", "StructuredAlgorithms", "Summary"]
+fn ls_sa_property(s, p) =
+  if p === "Properties" then join(keys(s[3]), ls_sa_general())
+  else if p === "Structure" then s[1]
+  else if p === "StructuredData" then [s[2], s[3]]
+  else if p === "StructuredAlgorithms" then ls_sa_algorithms(s[1])
+  else if p === "Summary" then assoc("Structure" -> s[1], "Dimensions" -> s[2], "StructuredAlgorithms" -> length(ls_sa_algorithms(s[1])))
+  else lookup(s[3], p)
+rule structured_array(k_, d_, p_)(q_) := ls_sa_property(structured_array(k, d, p), q) when is_assoc(p) and is_string(q) and (key_exists(p, q) or member(ls_sa_general(), q))
+
+# the functions with a method by structure (the others go through the dense form)
+fn ls_sa_algorithms(k) =
+  if k === identity then [cholesky, conjugate_transpose, det, dot, inverse, kronecker_product, least_squares, linear_solve, lu, matrix_exp, matrix_log, matrix_power, norm, pseudo_inverse, qr, rank, singular_values, svd, trace, transpose]
+  else if k === diagonal then [conjugate_transpose, det, dot, inverse, linear_solve, matrix_exp, matrix_log, matrix_power, norm, trace, transpose]
+  else if k === toeplitz or k === hankel then [conjugate_transpose, norm, trace, transpose]
+  else if k === cauchy then [det, transpose]
+  else if k === symmetric then [transpose]
+  else if k === orthogonal then [inverse, norm, transpose]
+  else if k === unitary then [conjugate_transpose, inverse, norm]
+  else []
+
+# --- the methods by structure: null where none applies ---
+fn ls_sa_matrix_norm(p) = p === 1 or p === 2 or p === inf or p === frobenius
+fn ls_sa_norm(s, p) = {
+  let k = s[1]
+  let d = s[2]
+  if not ls_sa_matrix_norm(p) then null
+  else if k === identity and ls_sa_get(s, "WorkingPrecision") === inf then (if min(d) == 0 then 0 else if p === frobenius then sqrt(min(d)) else 1)
+  else if k === diagonal and ls_sa_numbers(ls_sa_get(s, "Diagonal")) then {
+    # one entry at most in every row and column: the 1-, 2- and inf-norms are the largest |v_i|
+    let v = ls_sa_kept(s)
+    if length(v) == 0 then 0 else if p === frobenius then sqrt(total(abs(v)^2)) else max(abs(v))
+  }
+  else if (k === toeplitz or k === hankel) and ls_sa_numbers(ls_sa_get(s, "ColumnVector")) and ls_sa_numbers(ls_sa_get(s, "RowVector")) and not (p === 2) then ls_sa_band_norm(s, p)
+  else if (k === orthogonal or k === unitary) and p === 2 then 1
+  else null
+}
+# the entries of a diagonal structure that lie inside its dimensions
+fn ls_sa_kept(s) = {
+  let v = ls_sa_get(s, "Diagonal")
+  let k = ls_sa_get(s, "Offset")
+  let d = s[2]
+  let cnt = max(0, min(length(v), if k >= 0 then min(d[1], d[2] - k) else min(d[1] + k, d[2])))
+  take(v, cnt)
+}
+# the generating sequence: entry (i, j) of a Hankel matrix is q[i + j - 1], of a Toeplitz matrix q[m - i + j]
+fn ls_sa_seq(s) = {
+  let c = ls_sa_get(s, "ColumnVector")
+  let r = ls_sa_get(s, "RowVector")
+  if s[1] === toeplitz then join(reverse(c), rest(r)) else join(c, rest(r))
+}
+# norms 1, inf and Frobenius of a Toeplitz or Hankel matrix from the prefix sums of the moduli of its generating
+# sequence (O(m + n)): a column or row sum is a window of the sequence, and q[t] occurs min(t, m, n, m + n - t) times
+fn ls_sa_band_norm(s, p) = {
+  let m = s[2][1]
+  let n = s[2][2]
+  let a = abs(ls_sa_seq(s))
+  let ps = join([0], accumulate(a))
+  let w = (lo, hi) => ps[hi + 1] - ps[lo]
+  if m == 0 or n == 0 then 0
+  else if p === frobenius then sqrt(total(map(t => min(t, m, n, m + n - t)*a[t]^2, range(m + n - 1))))
+  else if p === 1 then max(map(j => w(j, j + m - 1), range(n)))
+  else if s[1] === hankel then max(map(i => w(i, i + n - 1), range(m)))
+  else max(map(i => w(m - i + 1, m - i + n), range(m)))
+}
+fn ls_sa_transpose(s, conj) = {
+  let k = s[1]
+  let d = reverse(s[2])
+  let cj = x => if conj then conjugate(x) else x
+  if k === identity then structured_array(identity, d, s[3])
+  else if k === diagonal then ls_sa_diagonal(cj(ls_sa_get(s, "Diagonal")), -ls_sa_get(s, "Offset"), d)
+  else if k === toeplitz then ls_sa(toeplitz, d, ["ColumnVector" -> cj(ls_sa_get(s, "RowVector")), "RowVector" -> cj(ls_sa_get(s, "ColumnVector"))])
+  else if k === hankel then {
+    let q = cj(ls_sa_seq(s))
+    ls_sa(hankel, d, ["ColumnVector" -> take(q, d[1]), "RowVector" -> take(q, [d[1], d[1] + d[2] - 1])])
+  }
+  else if k === cauchy and not conj then ls_sa(cauchy, d, ["X" -> -ls_sa_get(s, "Y"), "Y" -> -ls_sa_get(s, "X")])
+  else if k === symmetric and not conj then s
+  else if k === orthogonal and not conj then ls_sa(orthogonal, d, ["Matrix" -> transpose(ls_sa_get(s, "Matrix"))])
+  else if k === unitary and conj then ls_sa(unitary, d, ["Matrix" -> conjugate(transpose(ls_sa_get(s, "Matrix")))])
+  else null
+}
+# the Cauchy determinant: prod_{i < j} (x_j - x_i) (y_i - y_j) / prod_{i, j} (x_i - y_j) (Cauchy, 1841)
+fn ls_sa_cauchy_det(x, y) = {
+  let n = length(x)
+  let num = product(flatten([1, map(j => map(i => (x[j] - x[i])*(y[i] - y[j]), range(j - 1)), range(n))]))
+  let den = product(flatten(map(a => map(b => a - b, y), x)))
+  num/den
+}
+fn ls_sa_trace(s) = {
+  let k = s[1]
+  let n = s[2][1]
+  if not ls_sa_square(s) then null
+  else if ls_sa_exact_identity(s) then n
+  else if k === diagonal then (if ls_sa_get(s, "Offset") == 0 then total(ls_sa_kept(s)) else 0)
+  else if k === toeplitz and n > 0 then n*ls_sa_get(s, "ColumnVector")[1]
+  else if k === hankel then { let q = ls_sa_seq(s); total(map(i => q[2*i - 1], range(n))) }
+  else null
+}
+fn ls_sa_det(s) = {
+  let k = s[1]
+  if not ls_sa_square(s) then null
+  else if ls_sa_exact_identity(s) then 1
+  else if ls_sa_diag0(s) then product(ls_sa_get(s, "Diagonal"))
+  else if k === diagonal and s[2][1] > 0 and not (ls_sa_get(s, "Offset") == 0) then 0
+  else if k === cauchy then ls_sa_cauchy_det(ls_sa_get(s, "X"), ls_sa_get(s, "Y"))
+  else null
+}
+fn ls_sa_nonzero(v) = every(v, x => is_numeric(x) and not (x == 0))
+fn ls_sa_inverse(s) = {
+  let k = s[1]
+  if not ls_sa_square(s) then null
+  else if ls_sa_exact_identity(s) then s
+  else if ls_sa_diag0(s) and ls_sa_nonzero(ls_sa_get(s, "Diagonal")) then ls_sa_diagonal(1/ls_sa_get(s, "Diagonal"), 0, s[2])
+  else if k === orthogonal then ls_sa_transpose(s, false)
+  else if k === unitary then ls_sa_transpose(s, true)
+  else null
+}
+# the rows of a dense vector or matrix (-1 for anything else)
+fn ls_sa_rows(x) = if is_list(x) then length(x) else -1
+fn ls_sa_cols(x) = if is_matrix(x) then length(x[1]) else if is_list(x) then length(x) else -1
+fn ls_sa_dot(a, b) =
+  if ls_is_sa(a) and ls_is_sa(b) then (if not (a[2][2] == b[2][1]) then null else if ls_sa_exact_identity(a) and ls_sa_square(a) then b else if ls_sa_exact_identity(b) and ls_sa_square(b) then a else if ls_sa_diag0(a) and ls_sa_diag0(b) then ls_sa_diagonal(ls_sa_get(a, "Diagonal")*ls_sa_get(b, "Diagonal"), 0, a[2]) else null)
+  else if ls_is_sa(a) and ls_sa_rows(b) == a[2][2] then (if ls_sa_exact_identity(a) and ls_sa_square(a) then b else if ls_sa_diag0(a) then ls_sa_get(a, "Diagonal")*b else null)
+  else if ls_is_sa(b) and ls_sa_cols(a) == b[2][1] then (if ls_sa_exact_identity(b) and ls_sa_square(b) then a else if ls_sa_diag0(b) then (if is_matrix(a) then map(r => r*ls_sa_get(b, "Diagonal"), a) else a*ls_sa_get(b, "Diagonal")) else null)
+  else null
+fn ls_sa_solve(s, b) =
+  if not (ls_sa_square(s) and ls_sa_rows(b) == s[2][1]) then null
+  else if ls_sa_exact_identity(s) then b
+  else if ls_sa_diag0(s) and ls_sa_nonzero(ls_sa_get(s, "Diagonal")) then b/ls_sa_get(s, "Diagonal")
+  else null
+# the principal logarithm of a diagonal entry: none on the closed negative real axis
+fn ls_sa_log_ok(x) = is_numeric(x) and (not (im_part(n(x)) == 0) or re(n(x)) > 0)
+fn ls_sa_matrix_fn(f, s) = {
+  let n = s[2][1]
+  if ls_sa_exact_identity(s) and ls_sa_square(s) then (if f === exp then ls_sa_diagonal(constant_array(e, n), 0, s[2]) else ls_sa_diagonal(constant_array(0, n), 0, s[2]))
+  else if ls_sa_diag0(s) and f === exp then ls_sa_diagonal(exp(ls_sa_get(s, "Diagonal")), 0, s[2])
+  else if ls_sa_diag0(s) and f === log and every(ls_sa_get(s, "Diagonal"), ls_sa_log_ok) then ls_sa_diagonal(log(ls_sa_get(s, "Diagonal")), 0, s[2])
+  else null
+}
+fn ls_sa_power(s, k) =
+  if not (is_integer(k) and ls_sa_square(s)) then null
+  else if ls_sa_exact_identity(s) then s
+  else if ls_sa_diag0(s) and (k >= 0 or ls_sa_nonzero(ls_sa_get(s, "Diagonal"))) then ls_sa_diagonal(ls_sa_get(s, "Diagonal")^k, 0, s[2])
+  else null
+
+# the method of f for the arguments xs, null when there is none
+fn ls_sa_method(f, xs) = {
+  let s = xs[1]
+  let one = length(xs) == 1 and ls_is_sa(s)
+  let n = if ls_is_sa(s) then s[2][1] else 0
+  if f === norm and ls_is_sa(s) and length(xs) <= 2 then ls_sa_norm(s, if length(xs) == 1 then 2 else xs[2])
+  else if f === transpose and one then ls_sa_transpose(s, false)
+  else if f === conjugate_transpose and one then ls_sa_transpose(s, true)
+  else if f === trace and one then ls_sa_trace(s)
+  else if f === det and one then ls_sa_det(s)
+  else if f === inverse and one then ls_sa_inverse(s)
+  else if f === pseudo_inverse and one and ls_sa_exact_identity(s) then ls_sa_transpose(s, false)
+  else if f === rank and one and ls_sa_exact_identity(s) then min(s[2])
+  else if f === dot and length(xs) == 2 then ls_sa_dot(xs[1], xs[2])
+  else if (f === linear_solve or f === least_squares) and length(xs) == 2 and ls_is_sa(s) then ls_sa_solve(s, xs[2])
+  else if f === matrix_exp and one then ls_sa_matrix_fn(exp, s)
+  else if f === matrix_log and one then ls_sa_matrix_fn(log, s)
+  else if f === matrix_power and length(xs) == 2 and ls_is_sa(s) then ls_sa_power(s, xs[2])
+  else if f === kronecker_product and length(xs) == 2 and ls_sa_exact_identity(xs[1]) and ls_sa_exact_identity(xs[2]) and ls_sa_square(xs[1]) and ls_sa_square(xs[2]) then ls_sa_identity([n*xs[2][2][1], n*xs[2][2][1]])
+  else if one and ls_sa_exact_identity(s) and ls_sa_square(s) then {
+    if f === cholesky then s
+    else if f === lu then [s, s, range(n)]
+    else if f === qr then [s, s]
+    else if f === svd then [s, s, s]
+    else if f === singular_values then constant_array(1, n)
+    else null
+  }
+  else null
+}
+# f of the arguments xs, one of them structured: the method by structure, else f of the dense forms
+fn ls_sa_ok(f, xs) = ls_sa_any(xs) and (ls_sa_fits_all(xs) or ls_sa_method(f, xs) !== null)
+fn ls_sa_apply(f, xs) = {
+  let r = ls_sa_method(f, xs)
+  if r === null then apply(f, map(x => if ls_is_sa(x) then ls_sa_dense(x) else x, xs)) else r
+}
+rule det(xs__) := ls_sa_apply(det, xs) when ls_sa_ok(det, xs)
+rule inverse(xs__) := ls_sa_apply(inverse, xs) when ls_sa_ok(inverse, xs)
+rule pseudo_inverse(xs__) := ls_sa_apply(pseudo_inverse, xs) when ls_sa_ok(pseudo_inverse, xs)
+rule rank(xs__) := ls_sa_apply(rank, xs) when ls_sa_ok(rank, xs)
+rule null_space(xs__) := ls_sa_apply(null_space, xs) when ls_sa_ok(null_space, xs)
+rule row_reduce(xs__) := ls_sa_apply(row_reduce, xs) when ls_sa_ok(row_reduce, xs)
+rule linear_solve(xs__) := ls_sa_apply(linear_solve, xs) when length(xs) >= 2 and ls_sa_ok(linear_solve, xs)
+rule least_squares(xs__) := ls_sa_apply(least_squares, xs) when ls_sa_ok(least_squares, xs)
+rule eigenvalues(xs__) := ls_sa_apply(eigenvalues, xs) when ls_sa_ok(eigenvalues, xs)
+rule eigenvectors(xs__) := ls_sa_apply(eigenvectors, xs) when ls_sa_ok(eigenvectors, xs)
+rule eigensystem(xs__) := ls_sa_apply(eigensystem, xs) when ls_sa_ok(eigensystem, xs)
+rule characteristic_polynomial(xs__) := ls_sa_apply(characteristic_polynomial, xs) when ls_sa_ok(characteristic_polynomial, xs)
+rule dot(xs__) := ls_sa_apply(dot, xs) when ls_sa_ok(dot, xs)
+rule kronecker_product(xs__) := ls_sa_apply(kronecker_product, xs) when ls_sa_ok(kronecker_product, xs)
+rule trace(xs__) := ls_sa_apply(trace, xs) when ls_sa_ok(trace, xs)
+rule norm(xs__) := ls_sa_apply(norm, xs) when ls_sa_ok(norm, xs)
+rule lu(xs__) := ls_sa_apply(lu, xs) when ls_sa_ok(lu, xs)
+rule qr(xs__) := ls_sa_apply(qr, xs) when ls_sa_ok(qr, xs)
+rule cholesky(xs__) := ls_sa_apply(cholesky, xs) when ls_sa_ok(cholesky, xs)
+rule svd(xs__) := ls_sa_apply(svd, xs) when ls_sa_ok(svd, xs)
+rule singular_values(xs__) := ls_sa_apply(singular_values, xs) when ls_sa_ok(singular_values, xs)
+rule matrix_exp(xs__) := ls_sa_apply(matrix_exp, xs) when ls_sa_ok(matrix_exp, xs)
+rule matrix_log(xs__) := ls_sa_apply(matrix_log, xs) when ls_sa_ok(matrix_log, xs)
+rule matrix_power(xs__) := ls_sa_apply(matrix_power, xs) when ls_sa_ok(matrix_power, xs)
+rule matrix_function(f_, s_) := matrix_function(f, ls_sa_dense(s)) when ls_is_sa(s) and ls_sa_fits(s)
+rule conjugate_transpose(xs__) := ls_sa_apply(conjugate_transpose, xs) when ls_sa_ok(conjugate_transpose, xs)
+rule transpose(s_) := ls_sa_apply(transpose, [s]) when ls_is_sa(s) and ls_sa_ok(transpose, [s])
+
+# bin_counts(pts, s1, ..., sd) (lib/prelude.mc) of a grid of 2^20 cells or more: the counts as the compressed
+# row form sparse_array(automatic, dims, 0, [1, [row starts, other indices], counts]) of the occupied cells, the
+# cells in lexicographic order (row starts: the number of occupied cells before each value of the first index)
+fn ls_bin_sparse(pts, specs) = {
+  let d = length(specs)
+  let ok = select(pts, p => is_list(p) and length(p) == d and every(p, x => is_real(n(x))))
+  let edges = map(k => nl_bin_edges(map(p => p[k], ok), specs[k]), range(d))
+  let dims = if every(edges, is_list) then map(e => max(length(e) - 1, 0), edges) else [0]
+  if product(dims) < 2^20 then null else {
+  let cells = select(map(p => map(k => nl_bin_slot(edges[k], p[k]), range(d)), ok), c => every(c, s => s > 0))
+  let t = sort(tally(cells))
+  let per_row = counts(map(e => e[1][1], t))
+  let starts = join([0], accumulate(map(i => lookup(per_row, i, 0), range(dims[1]))))
+  sparse_array(automatic, dims, 0, [1, [starts, map(e => rest(e[1]), t)], map(e => e[2], t)])
+  }
+}
+
+# --- fit (lib/prelude.mc): least squares and other norms of the residual ---
+# the least-squares coefficients a^+ y. A column of a whose every entry is zero to its working precision (a number of
+# finite precision whose interval holds 0, as sin(2 x) at multiples of pi/2 at 24 digits) is taken as the zero column:
+# its coefficient in the least-norm solution is 0, and the other coefficients are those of the remaining columns
+fn ls_fit_zero(x) = is_number(x) and is_inexact(x) and not is_machine_number(x) and not ((x == 0) === false)
+fn ls_fit_ls(a, y) = {
+  let cols = transpose(a)
+  let keep = select(range(length(cols)), j => not every(cols[j], ls_fit_zero))
+  if length(keep) == length(cols) or length(keep) == 0 then dot(pseudo_inverse(a), y) else {
+    let c = dot(pseudo_inverse(transpose(map(j => cols[j], keep))), y)
+    map(j => if member(keep, j) then c[first(flatten(position(keep, j)))] else 0, range(length(cols)))
+  }
+}
+# the coefficients c minimising f(y - a c) for norm_function: f: the 1-norm (sum of |r_i|) and the inf-norm (max |r_i|)
+# exactly by linear optimization (min sum t_i, or min t, with -t <= y - a c <= t); ["HuberPenalty", M] (r^2 for
+# |r| <= M, M (2 |r| - M) beyond) by iteratively reweighted least squares (Holland and Welsch, Robust regression using
+# iteratively reweighted least-squares, 1977) finished by the exact solve on the final quadratic and linear sets; the
+# 2-norm and its square are least squares; any other f by find_minimum from the least-squares coefficients
+fn ls_fit_norm(a, y, f) = {
+  let m = length(a[1])
+  let k = length(a)
+  let v = map(i => symbol(string_join("ls_fit_r", to_string(i))), range(k))
+  let probe = if is_list(f) then null else f(v)
+  if is_list(f) and length(f) == 2 and f[1] === "HuberPenalty" and is_numeric(f[2]) and n(f[2]) > 0 then ls_fit_huber(a, y, n(f[2]))
+  else if probe === norm(v, 1) then ls_fit_lp(a, y, false)
+  else if probe === norm(v, inf) then ls_fit_lp(a, y, true)
+  else if probe === norm(v) or probe === expand(norm(v)^2) or probe === norm(v)^2 then ls_fit_ls(a, y)
+  else if is_list(f) then failure(argument, fit, norm_function)
+  else {
+    let cs = map(j => symbol(string_join("ls_fit_c", to_string(j))), range(m))
+    let c0 = ls_fit_ls(a, y)
+    let r = find_minimum(f(y - dot(a, cs)), map(j => [cs[j], c0[j]], range(m)))
+    if is_list(r) and length(r) == 2 then map(j => rewrite(cs[j], r[2]), range(m)) else failure(no_convergence, fit, norm_function)
+  }
+}
+# min sum t_i (inf: min t) with -t_i <= y_i - a_i c <= t_i over z = [c, t]
+fn ls_fit_lp(a, y, inf_norm) = {
+  let m = length(a[1])
+  let k = length(a)
+  let nt = if inf_norm then 1 else k
+  let z = symbol("ls_fit_z")
+  let tcol = i => if inf_norm then [1] else map(j => if j == i then 1 else 0, range(k))
+  let cost = join(constant_array(0, m), constant_array(1, nt))
+  let cons = flatten(map(i => [dot(join(a[i], -tcol(i)), z) <= y[i], dot(join(-a[i], -tcol(i)), z) <= -y[i]], range(k)))
+  let r = linear_optimization(dot(cost, z), cons, z)
+  if is_list(r) and length(r) == 1 and is_list(r[1][2]) then n(take(r[1][2], m)) else failure(no_solution, fit, norm_function)
+}
+fn ls_fit_huber(a, y, mm) = {
+  let m = length(a[1])
+  let at = transpose(a)
+  var c = n(ls_fit_ls(a, y))
+  var it = 0
+  var moved = 1.
+  while moved > 1e-15 and it < 1000 {
+    let r = y - dot(a, c)
+    let w = map(t => if abs(t) <= mm then 1. else mm/abs(t), r)
+    let c2 = linear_solve(dot(at, w*a), dot(at, w*y))
+    moved = norm(c2 - c)/max(1., norm(c))
+    c = c2
+    it = it + 1
+  }
+  # the exact minimiser for the quadratic set q and the signs s of the others: a_q^T a_q c = a_q^T y_q + M a_l^T s_l,
+  # kept when it gives the same sets (then the gradient of the convex penalty is 0 there)
+  let r = y - dot(a, c)
+  let q = map(t => abs(t) <= mm, r)
+  let wq = map(b => if b then 1. else 0., q)
+  let s = map(i => if q[i] then 0. else sign(r[i]), range(length(r)))
+  let g = dot(at, wq*a)
+  if rank(g) == m then {
+    let ce = linear_solve(g, dot(at, wq*y) + mm*dot(at, s))
+    let re = y - dot(a, ce)
+    if map(t => abs(t) <= mm, re) === q then ce else c
+  } else c
+}
+
+# --- the constructors ---
+# ls_sa_want(s, cells): whether the target structure s asks for a structured array of so many entries
+fn ls_sa_want(s, cells) = (s === structured and cells > 0) or ((s === automatic or s === auto) and cells > 2^26)
+fn ls_sa_dims_of(n) = if is_integer(n) and n >= 0 then [n, n] else if is_list(n) and length(n) == 2 and every(n, x => is_integer(x) and x >= 0) then n else null
+rule identity_matrix(n_, target_structure: s_) := ls_sa_identity(ls_sa_dims_of(n)) when ls_sa_dims_of(n) !== null and ls_sa_want(s, ls_sa_cells(ls_sa_dims_of(n)))
+# diagonal_matrix gives the dense matrix with target_structure: structured while that fits (as without the option),
+# a structured array beyond the dense limit
+rule diagonal_matrix(v_, target_structure: s_) := ls_sa_diagonal(v, 0, [length(v), length(v)]) when is_list(v) and not is_matrix(v) and (s === structured or s === automatic or s === auto) and length(v)^2 > 2^26
+rule diagonal_matrix(v_, k_, target_structure: s_) := ls_sa_diagonal(v, k, [length(v) + abs(k), length(v) + abs(k)]) when is_list(v) and not is_matrix(v) and is_integer(k) and (s === structured or s === automatic or s === auto) and (length(v) + abs(k))^2 > 2^26
+# hankel_matrix and toeplitz_matrix (lib/prelude.mc): their generating vectors, as the dense constructors read them
+fn ls_sa_hankel_cr(c) = if is_integer(c) and c >= 1 then ls_sa_hankel_cr(range(c)) else if is_list(c) and length(c) > 0 then [c, join([last(c)], constant_array(0, length(c) - 1))] else null
+fn ls_sa_toeplitz_cr(c) = if is_integer(c) and c >= 1 then ls_sa_toeplitz_cr(range(c)) else if is_list(c) and length(c) > 0 then [c, map(x => if is_number(x) then conjugate(x) else x, c)] else null
+fn ls_sa_banded(kind, cr) = ls_sa(kind, [length(cr[1]), length(cr[2])], ["ColumnVector" -> cr[1], "RowVector" -> cr[2]])
+# the order of a square constructor's argument (n or a vector of length n), 0 for anything else
+fn ls_sa_order(c) = if is_integer(c) and c >= 0 then c else if is_list(c) then length(c) else 0
+rule hankel_matrix(c_, target_structure: s_) := ls_sa_banded(hankel, ls_sa_hankel_cr(c)) when ls_sa_hankel_cr(c) !== null and ls_sa_want(s, ls_sa_order(c)^2)
+rule hankel_matrix(c_, r_, target_structure: s_) := ls_sa_banded(hankel, [c, r]) when is_list(c) and is_list(r) and length(c) > 0 and length(r) > 0 and ls_sa_want(s, length(c)*length(r))
+rule toeplitz_matrix(c_, target_structure: s_) := ls_sa_banded(toeplitz, ls_sa_toeplitz_cr(c)) when ls_sa_toeplitz_cr(c) !== null and ls_sa_want(s, ls_sa_order(c)^2)
+rule toeplitz_matrix(c_, r_, target_structure: s_) := ls_sa_banded(toeplitz, [c, r]) when is_list(c) and is_list(r) and length(c) > 0 and length(r) > 0 and ls_sa_want(s, length(c)*length(r))
+# a named structure that the dense matrix has: the matrix kept with it
+# (a square Hankel matrix is symmetric; toeplitz_matrix(c) is when its first row, the conjugate of c, is c: no
+# entry of c a number off the real line)
+fn ls_sa_symmetric(m) = if is_matrix(m) then ls_sa(symmetric, [length(m), length(m[1])], ["Matrix" -> m]) else m
+rule hankel_matrix(c_, target_structure: symmetric) := ls_sa_symmetric(hankel_matrix(c)) when ls_sa_hankel_cr(c) !== null
+rule toeplitz_matrix(c_, target_structure: symmetric) := ls_sa_symmetric(toeplitz_matrix(c)) when ls_sa_toeplitz_cr(c) !== null and every(ls_sa_toeplitz_cr(c)[1], x => not is_number(x) or im_part(x) == 0)
+# hilbert_matrix(n, target_structure: cauchy | hankel): 1/(i + j - 1) = 1/(x_i - y_j) with x_i = i, y_j = 1 - j; the
+# Hankel matrix of first column 1/i and last row 1/(m + j - 1)
+rule hilbert_matrix(n_, target_structure: cauchy) := ls_sa(cauchy, ls_sa_dims_of(n), ["X" -> range(ls_sa_dims_of(n)[1]), "Y" -> 1 - range(ls_sa_dims_of(n)[2])]) when ls_sa_dims_of(n) !== null and min(ls_sa_dims_of(n)) > 0
+rule hilbert_matrix(n_, target_structure: hankel) := ls_sa(hankel, ls_sa_dims_of(n), ["ColumnVector" -> 1/range(ls_sa_dims_of(n)[1]), "RowVector" -> 1/(ls_sa_dims_of(n)[1] - 1 + range(ls_sa_dims_of(n)[2]))]) when ls_sa_dims_of(n) !== null and min(ls_sa_dims_of(n)) > 0
+# rotation_matrix(theta, target_structure: orthogonal): R R^T = I for every theta (cos^2 + sin^2 = 1); unitary for a
+# real angle and axis
+fn ls_sa_real_args(xs) = every(flatten([xs]), x => is_numeric(x) and im_part(n(x)) == 0)
+fn ls_sa_rotation(kind, xs) = { let m = apply(rotation_matrix, xs); if is_matrix(m) then ls_sa(kind, [length(m), length(m)], ["Matrix" -> m]) else null }
+rule rotation_matrix(xs__, target_structure: orthogonal) := ls_sa_rotation(orthogonal, xs) when ls_sa_rotation(orthogonal, xs) !== null
+rule rotation_matrix(xs__, target_structure: unitary) := ls_sa_rotation(unitary, xs) when ls_sa_real_args(xs) and ls_sa_rotation(unitary, xs) !== null

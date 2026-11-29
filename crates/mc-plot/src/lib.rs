@@ -145,7 +145,7 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("list_polar_plot", "list_polar_plot([r1, r2, ...]): the radii at equally spaced angles from 0; list_polar_plot([[theta, r], ...]): at the given angles"),
     (
         "complex_plot",
-        "complex_plot(f, [z, z0, z1]): f over the rectangle with corners z0 and z1 by domain colouring: the hue is the argument (red for positive reals), dark near zeros, light near poles",
+        "complex_plot(f, [z, z0, z1]): f over the rectangle with corners z0 and z1 by domain colouring: the hue is the argument (red for positive reals), dark near zeros, light near poles; [z, inf]: the whole plane on the unit disk",
     ),
     ("complex_plot3d", "complex_plot3d(f, [z, z0, z1]): the modulus of f over the rectangle as a surface, coloured by the argument"),
     (

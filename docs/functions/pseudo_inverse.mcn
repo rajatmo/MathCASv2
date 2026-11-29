@@ -18,6 +18,9 @@
 #% item
 # Exact matrices give exact results; machine matrices are computed from the singular value decomposition.
 
+#% item
+# A matrix of quantities with one unit per column (`quantity_array(m, [u1, u2, ...])`) of full column rank, or with one unit for every column, gives `diag(1/u) pseudo_inverse(m)`: row j is in the unit 1/u_j.
+
 #% section
 # Examples
 

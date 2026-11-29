@@ -30,6 +30,14 @@ a
 #% output
 #= assoc(z -> 3)
 
+#% text
+# A part of a symbol's value that is an association is changed in place:
+
+#% cell
+x = assoc(a -> assoc(b -> 1, c -> 2)); key_drop_from(x[a], b)
+#% output
+#= assoc(c -> 2)
+
 #% section
 # See also
 

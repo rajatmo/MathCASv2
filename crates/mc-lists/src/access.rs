@@ -66,6 +66,18 @@ pub(crate) fn part<'h>(lib: &Lib, cx: &mut NativeCx<'_, '_, 'h>, t: T<'h>, args:
     if h.packed(x).is_none() && matches!(h.view(x), View::App { head, .. } if head == h.sym_term(lib.s.assoc)) {
         return Ok(Reply::Decline);
     }
+    // a structured array's properties: `s["Properties"]` is the property call `s("Properties")`
+    if let (View::App { head, .. }, Some(&k)) = (h.view(x), idx.first()) {
+        if matches!(h.view(head), View::Sym(s) if h.sym_name(s) == "structured_array") && matches!(h.view(k), View::Str(_)) {
+            let v = h.app(x, &[k]);
+            if idx.len() == 1 {
+                return Ok(Reply::Again(v));
+            }
+            let mut rest = vec![v];
+            rest.extend_from_slice(&idx[1..]);
+            return Ok(Reply::Again(h.call(h.sym("part"), &rest)));
+        }
+    }
     let mut rebuilt = false;
     match part_at(lib, cx, x, idx, &mut rebuilt)? {
         Ok(v) if rebuilt => Ok(Reply::Again(v)),

@@ -482,7 +482,7 @@ functions! {
     "is_value" => more::is_value,
         "is_value(x): whether x has a value";
     "to_character_code" => more::to_character_code,
-        "to_character_code(s): the code points of the characters of s; to_character_code(s, \"UTF8\"): its UTF-8 bytes (\"ASCII\", \"ISO8859-1\": the codes that fit, none for the others)";
+        "to_character_code(s): the code points of the characters of s; to_character_code(s, \"UTF8\"): its UTF-8 bytes (\"ASCII\", \"ISO8859-1\", \"ISO8859-7\": the codes of those encodings, none for characters outside them)";
     "character_range" => more::character_range,
         "character_range(a, b): the characters from a to b";
     "up_to" => more::up_to,

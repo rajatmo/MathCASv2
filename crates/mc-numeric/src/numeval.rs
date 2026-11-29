@@ -720,6 +720,14 @@ pub fn numericize<'h, S: Store + ?Sized>(
                         new[1] = *e;
                     }
                 }
+                // the indices of a part `x[i, j]` are positions: exact integers stay exact (x[1.0] is no part)
+                if head == st.sym_term(st.sym("part")) {
+                    for (k, a) in args.iter().enumerate().skip(1) {
+                        if ar.num(*a).is_some_and(|x| x.is_exact()) {
+                            new[k] = *a;
+                        }
+                    }
+                }
                 if new.as_slice() == args {
                     u
                 } else {

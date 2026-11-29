@@ -27,6 +27,14 @@ is_tautology(a or b)
 #% output
 #= false
 
+#% text
+# Indexed variables such as `a(1)` are variables too:
+
+#% cell
+is_tautology(equivalent(apply(equivalent, array(a, 3)), apply(boolean_counting_function([[0, 3]], 3), array(a, 3))))
+#% output
+#= true
+
 #% section
 # See also
 

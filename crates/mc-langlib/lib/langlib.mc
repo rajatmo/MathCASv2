@@ -398,11 +398,19 @@ fn bool_least_arity(bits) = length(integer_digits(bits - 1, 2))
 fn bool_function_of(spec) =
   if is_integer(spec) then boolean_function(spec, max(1, bool_least_arity(length(integer_digits(spec, 2)))))
   else if every(spec, r => is_match(r, _ -> _)) then {
-    let n = length(spec[1][1])
-    if some(spec, r => not is_list(r[1]) or length(r[1]) != n or not every(r[1], b => b === true or b === false)) then failure(argument, boolean_function, 1)
-    else {
+    let exact = r => is_list(r[1]) and every(r[1], b => b === true or b === false)
+    let full = select(spec, exact)
+    let n = if length(full) > 0 then length(full[1][1]) else 0
+    if n == 0 or some(full, r => length(r[1]) != n) or some(spec, r => not is_list(r[1])) then failure(argument, boolean_function, 1)
+    else if every(spec, exact) then {
       let idx = r => from_digits(map(b => if b then 1 else 0, r[1]), 2)
       let tab = map(i => { let hits = select(spec, r => idx(r) == i); if length(hits) == 0 then free else last(hits)[2] }, range(0, 2^n - 1))
+      bool_function_of(reverse(tab))
+    }
+    # rows with patterns ([false, __] -> v): each assignment takes the value of the last row it matches
+    else {
+      let row = i => map(d => d == 1, integer_digits(i, 2, n))
+      let tab = map(i => { let hits = select(spec, r => is_match(row(i), r[1])); if length(hits) == 0 then free else last(hits)[2] }, range(0, 2^n - 1))
       bool_function_of(reverse(tab))
     }
   }
@@ -605,10 +613,21 @@ fn resample_axis(a, pos, m, how, pad) = if how === "cubic" or how === "quadratic
   else at(i0)/2 + at(i0 + 1)/2
 }, pos)
 
-# resample every axis of a: the positions along each axis, the padding of each axis
-fn resample_all(a, poss, how, pads) =
-  if length(poss) == 1 then resample_axis(a, poss[1], length(a), how, pads[1])
-  else resample_axis(map(row => resample_all(row, rest(poss), how, rest(pads)), a), poss[1], length(a), how, pads[1])
+# the elements of a (m along the first axis) smoothed before taking every f-th of them (f > 1): each the mean of its
+# neighbours within f weighted by the tent 1 - |d|/f, the data continued by the padding (the triangle prefilter of
+# decimation, Wolberg, "Digital Image Warping", IEEE 1990, 5.4); for f <= 1 the elements themselves
+fn resample_smooth(a, m, f, pad) = if f <= 1 then a else {
+  let k = ceiling(f) - 1
+  let ws = map(d => 1 - abs(d)/f, range(-k, k))
+  let tot = total(ws)
+  map(i => sum(map(j => ws[j + k + 1]*resample_elem(a, i + j, m, pad), range(-k, k)))/tot, range(m))
+}
+
+# resample every axis of a: the positions along each axis, the padding of each axis, the decimation factor of each
+# axis (all 1 without antialiasing)
+fn resample_all(a, poss, how, pads, fs) =
+  if length(poss) == 1 then resample_axis(resample_smooth(a, length(a), fs[1], pads[1]), poss[1], length(a), how, pads[1])
+  else resample_axis(resample_smooth(map(row => resample_all(row, rest(poss), how, rest(pads), rest(fs)), a), length(a), fs[1], pads[1]), poss[1], length(a), how, pads[1])
 
 # the number of output samples along an axis of m samples (with positions from lo to hi in point mode) for the size
 # spec s (an integer or scaled(f))
@@ -624,8 +643,9 @@ fn resample_name(x) = if is_symbol(x) then string_replace(symbol_name(x), "_" ->
 # [bin, d] with a shift d of the cells (-1 to 1). Options: resampling: linear (default), nearest,
 # nearest_left, nearest_right, quadratic, cubic; padding: fixed (default), periodic, reflected or a
 # number (one for all axes, or a list with one for each), for positions outside the data; data_range: [a, b] (a list of
-# them for several axes) the coordinates of the first and last element, for the positions lo to hi.
-fn array_resample(a, n, mode = point, rng = automatic; resampling = linear, padding = fixed, data_range = automatic) = {
+# them for several axes) the coordinates of the first and last element, for the positions lo to hi; antialiasing: true
+# (false by default) smooths an axis that is sampled more sparsely than its data before sampling it.
+fn array_resample(a, n, mode = point, rng = automatic; resampling = linear, padding = fixed, data_range = automatic, antialiasing = false) = {
   let m = dimensions(a)
   let md = resample_name(if is_list(mode) and length(mode) == 2 then mode[1] else mode)
   let shift = if is_list(mode) and length(mode) == 2 then mode[2] else 0
@@ -653,7 +673,10 @@ fn array_resample(a, n, mode = point, rng = automatic; resampling = linear, padd
     else if not bin and some(sizes, s => s < 2) then failure(argument, array_resample, 2)
     else {
       let poss = map(i => if bin then map(j => 1/2 + (j - 1/2 - shift/2)*m[i]/sizes[i], range(sizes[i])) else map(j => ranges[i][1] + (j - 1)*(ranges[i][2] - ranges[i][1])/(sizes[i] - 1), range(sizes[i])), range(rank))
-      resample_all(a, poss, how2, pads)
+      # antialiasing: true smooths each axis sampled more sparsely than its data (f samples of data per sample)
+      let fs = map(i => if antialiasing === true then (if bin then m[i]/sizes[i] else (ranges[i][2] - ranges[i][1])/(sizes[i] - 1)) else 1, range(rank))
+      if antialiasing !== true and antialiasing !== false then failure(argument, array_resample, 5)
+      else resample_all(a, poss, how2, pads, fs)
     }
   }
 }

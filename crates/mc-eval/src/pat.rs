@@ -51,10 +51,41 @@ pub enum Ty {
     Symbol,
     /// an inexact real: a machine real or a ball
     Float,
-    /// a complex number `complex(re, im)`
+    /// a complex number `complex(re, im)`; `Complex[Real]` and `Complex[Num]` are this type
     Complex,
+    /// `Complex[T]`: a complex number both of whose parts have the real type `T` (`Int`, `Rat`, `Float`, a machine
+    /// real or a ball)
+    ComplexOf(RealTy),
     /// a compound term with this head
     Head(Sym),
+}
+
+/// The part types of `Complex[T]` narrower than any real.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum RealTy {
+    /// integer parts
+    Integer,
+    /// rational parts that are not integers
+    Rational,
+    /// machine real parts
+    MachineReal,
+    /// ball parts
+    Ball,
+    /// inexact parts: machine reals or balls
+    Float,
+}
+
+impl RealTy {
+    /// The atomic type of one part.
+    pub fn ty(self) -> Ty {
+        match self {
+            RealTy::Integer => Ty::Integer,
+            RealTy::Rational => Ty::Rational,
+            RealTy::MachineReal => Ty::MachineReal,
+            RealTy::Ball => Ty::Ball,
+            RealTy::Float => Ty::Float,
+        }
+    }
 }
 
 /// A condition's code: it reads its declared variables through [`CondCx::one`] and [`CondCx::seq`], may evaluate
@@ -619,6 +650,9 @@ pub(crate) fn has_type<'h>(h: &'h Heap, t: T<'h>, ty: Ty) -> bool {
         Ty::Symbol => matches!(v, View::Sym(_)),
         Ty::Float => matches!(v, View::Real(_) | View::Ball { .. }),
         Ty::Complex => is_complex(h, t),
+        Ty::ComplexOf(p) => {
+            is_complex(h, t) && matches!(v, View::App { args: [re, im], .. } if has_type(h, *re, p.ty()) && has_type(h, *im, p.ty()))
+        }
         Ty::Head(s) => matches!(v, View::App { head, .. } if head == h.sym_term(s)),
     }
 }
@@ -639,6 +673,8 @@ fn subtype(a: Ty, b: Ty) -> bool {
         || (b == Ty::Real && real(a))
         || (b == Ty::Number && (real(a) || a == Ty::Number))
         || (b == Ty::Float && matches!(a, Ty::MachineReal | Ty::Ball))
+        || (b == Ty::Complex && matches!(a, Ty::ComplexOf(_)))
+        || matches!((a, b), (Ty::ComplexOf(p), Ty::ComplexOf(q)) if subtype(p.ty(), q.ty()))
 }
 
 /// How often each variable occurs in `p` (as a blank, a sequence, a name, an optional argument or a variable a

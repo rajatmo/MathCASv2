@@ -474,12 +474,20 @@ fn nl_spline_top(x, y, mm, p) = {
   best
 }
 
+# nl_is_series(d): whether d is a time series or temporal data in the form time_series(values, times)
+fn nl_is_series(d) = not is_atom(d) and (head(d) === time_series or head(d) === temporal_data) and length(d) == 2 and is_list(d[1]) and is_list(d[2]) and length(d[1]) == length(d[2]) and length(d[1]) > 0
+
 # find_peaks(data), (data, sigma), (data, sigma, s), (data, sigma, s, t): the peaks [position, value] of a list of
 # real values: local maxima (plateaus at their middle) of the data blurred by a Gaussian of width sigma (default
 # 0), with sharpness above s and value above t (defaults 0 and -inf); with sigma > 0 the peaks of the blurred data
 # are reported at the nearest peak of the data itself
 # (no `when` clause: with defaults and options it shifts the arguments)
-fn find_peaks(data, sigma = automatic, s = automatic, t = automatic; interpolation_order = automatic) = if not is_list(data) or length(data) == 0 then failure(argument, find_peaks, 1)
+fn find_peaks(data, sigma = automatic, s = automatic, t = automatic; interpolation_order = automatic) = if nl_is_series(data) then {
+  # a time series (or temporal data) time_series(values, times): the series of its peaks, each at its time
+  let r = find_peaks(transpose([data[2], data[1]]), sigma, s, t, interpolation_order: interpolation_order)
+  if is_list(r) then apply(head(data), [map(p => p[2], r), map(p => p[1], r)]) else r
+}
+else if not is_list(data) or length(data) == 0 then failure(argument, find_peaks, 1)
 else if every(data, q => is_match(q, quantity(_, _))) then {
   # quantities (of any compatible units): their magnitudes in the unit of the first, the peaks with that unit
   let u = data[1][2]
@@ -511,6 +519,24 @@ else if every(data, q => is_match(q, quantity(_, _))) then {
     let mm = nl_clamped_spline(xn, yn)
     map(p => nl_spline_top(xn, yn, mm, p[1]), found)
   } else placed
+}
+
+# --- coordinate arrays of quantities ---
+
+# coordinate_bounds_array of bounds that are quantities: each coordinate in the unit of its bounds (the upper bound,
+# the step and an offset that is a quantity converted to the unit of the lower one), the grid of magnitudes as for
+# numbers, each point's coordinates as quantities of those units
+fn nl_cba_mag(q, u) = if u !== null and is_match(q, quantity(_, _)) then quantity_magnitude(q, u) else q
+fn nl_cba_units(a, us, depth) = if depth == 0 then map(i => if us[i] === null then a[i] else quantity(a[i], us[i]), range(length(a))) else map(x => nl_cba_units(x, us, depth - 1), a)
+fn nl_cba_quantities(bs, d, o) = {
+  let m = length(bs)
+  let unit_of = b => if is_match(b[1], quantity(_, _)) then quantity_unit(b[1]) else if is_match(b[2], quantity(_, _)) then quantity_unit(b[2]) else null
+  let us = map(unit_of, bs)
+  let at = (s, i) => if is_list(s) and length(s) == m then s[i] else s
+  let conv = (x, i) => if is_match(x, into(_)) or is_match(x, scaled(_)) or x === center then x else nl_cba_mag(x, us[i])
+  let mb = map(i => [nl_cba_mag(bs[i][1], us[i]), nl_cba_mag(bs[i][2], us[i])], range(m))
+  let arr = coordinate_bounds_array(mb, map(i => conv(at(d, i), i), range(m)), map(i => conv(at(o, i), i), range(m)))
+  nl_cba_units(arr, us, m)
 }
 
 # --- d_fixed_points, r_fixed_points ---
@@ -971,15 +997,17 @@ fn nl_li_value_dims(v) = if is_list(v) and is_list(v[1]) and is_list(v[1][1]) an
 fn nl_li_strip(v, d) = if d == 0 then (if is_list(v) then v[1] else v) else map(x => nl_li_strip(x, d - 1), v)
 
 # function_interpolation(f, [x, a, b], ...): a function interpolating the expression f sampled on a grid (65 points
-# per dimension in one dimension, 33 in two, 17 in more) over the ranges
+# per dimension in one dimension, 33 in two, 17 in more) over the ranges; f given as a list [value, derivatives...]
+# (a value with its gradient and Hessian, as list_interpolation reads such data) uses the value only, so the function
+# gives numbers
 fn function_interpolation(f, ranges0...; interpolation_order = 3, max_recursion = automatic, accuracy_goal = automatic, precision_goal = automatic) = {
   let ranges = if nl_fi_region(ranges0) !== null then nl_fi_region(ranges0) else ranges0
   let d = length(ranges)
   let m = if d == 1 then 65 else if d == 2 then 33 else 17
   let grids = map(r => map(j => n(r[2] + (r[3] - r[2])*(j - 1)/(m - 1)), range(m)), ranges)
   let vars = map(r => r[1], ranges)
-  let sample = (lvl, sub) => if lvl > d then n(rewrite(f, sub)) else map(c => sample(lvl + 1, append(sub, vars[lvl] -> c)), grids[lvl])
-  nl_li_fun(nl_fi_sample(f, vars, grids, 1, []), grids, constant_array(interpolation_order, d))
+  let g = if is_list(f) and length(f) > 0 then f[1] else f
+  nl_li_fun(nl_fi_sample(g, vars, grids, 1, []), grids, constant_array(interpolation_order, d))
 }
 # function_interpolation(f, element([x, y, ...], region)): over the bounding box of the region (region_bounds)
 # (a region_difference lies in the box of the region the others are taken from)

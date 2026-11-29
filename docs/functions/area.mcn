@@ -28,6 +28,14 @@ area(triangle([[0, 0], [4, 0], [0, 3]]))
 #% output
 #= 6
 
+#% text
+# A list of regions: the area of each:
+
+#% cell
+area([disk([0, 0], 2), polygon([[0, 0], [2, 0], [0, 2]])])
+#% output
+#= [4*pi, 2]
+
 #% section
 # See also
 

@@ -49,6 +49,14 @@ pick(characters("ABC"), [true, false, true])
 #% output
 #= ["A", "C"]
 
+#% text
+# A selector that matches the pattern as a whole picks all of the expression, even an atom:
+
+#% cell
+pick(x, [1, 2, 3], _: Head[list])
+#% output
+#= x
+
 #% section
 # See also
 

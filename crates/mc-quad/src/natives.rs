@@ -8,7 +8,9 @@
 //!
 //! Machine precision (decision N2.1): adaptive Gauss–Kronrod, or the double-exponential rule for endpoint
 //! singularities, on the integrand compiled by `mc_numfn` when it pays (interpreted otherwise); complex values
-//! switch the whole integral to complex machine numbers (interpreted). `digits: d`: the tanh-sinh family on balls
+//! switch the whole integral to complex machine numbers (interpreted). Complex values from a power or logarithm of
+//! a function that changes sign inside the range are integrated piecewise between its zeros, found exactly, each
+//! piece in the distance to its ends (no point rounds to the wrong side of a zero such as pi). `digits: d`: the tanh-sinh family on balls
 //! of d plus guard digits, the result a ball whose radius is the error estimate; `rigorous: true` adds
 //! Clenshaw–Curtis bounds from complex-ball evaluation on Bernstein ellipses, and the ball contains the integral.
 use crate::machine::{End, Outcome};
@@ -674,6 +676,20 @@ fn machine_call<'h>(
         }
     }
     if complex_point {
+        // complex values from a power or logarithm of a function that changes sign inside the range (1/sqrt(sin x)
+        // on [0, 10]): split at the zeros of that function, found exactly (pi, 2 pi, 3 pi), and integrate the pieces
+        // in the distance to their ends, where the substituted integrand is formed exactly (sin(pi + u) is -sin u),
+        // so no point near a zero rounds to the wrong side of it
+        if vars.len() == 1 && !opts.monitors.any() {
+            if let Some(split) = interior_zeros(cx, ar, f, vars[0], &points[0])? {
+                let mut make = |cx: &mut NativeCx<'_, '_, 'h>, g: T<'h>, uv: &[Var]| -> Res<Box<dyn NumFn<'h, C64> + 'h>> {
+                    Ok(Box::new(Interpreted::new(cx, g, uv, Prep::Machine)?))
+                };
+                if let Some(o @ Outcome::Done { converged: true, .. }) = reflected(cx, ar, f, vars, &[split], opts, &mut make)? {
+                    return reply(cx, ar, f, vars, o, opts);
+                }
+            }
+        }
         // a complex value there: the whole integral in complex machine numbers
         let mut ci = Interpreted::new(cx, f, &all, Prep::Machine)?;
         ci.f.set_monitors(opts.monitors.clone());
@@ -718,6 +734,97 @@ fn overflows<'h>(cx: &mut NativeCx<'_, '_, 'h>, ar: &Arith<'h, Heap>, f: T<'h>, 
     let tb = cx.eval(h.call(h.sym("rationalize"), &[h.real(t), h.int(0)]))?;
     let at_ball = cx.eval(h.call(h.sym("n"), &[h.call(h.sym("rewrite"), &[f, h.call(h.sym(names::RULE), &[xt, tb])]), h.int(20)]))?;
     Ok(matches!(ar.num(at_ball), Some(Num::Real(Real::Ball(..)))))
+}
+
+/// The bases of the powers with exponents that are not natural numbers and the arguments of the logarithms in
+/// `t` that depend on `x` (where the integrand turns complex or singular when they change sign or vanish).
+fn branch_bases<'h>(cx: &mut NativeCx<'_, '_, 'h>, t: T<'h>, x: Sym, out: &mut Vec<T<'h>>) -> Res<()> {
+    let h = cx.heap();
+    if let View::App { head, args } = h.view(t) {
+        let natural = |e: T<'h>| matches!(h.view(e), View::Int(k) if k >= 0);
+        let base = match (h.view(head), args) {
+            (View::Sym(s), &[b, e]) if h.sym_name(s) == "pow" && !natural(e) => Some(b),
+            (View::Sym(s), &[b]) if h.sym_name(s) == "log" => Some(b),
+            _ => None,
+        };
+        if let Some(b) = base {
+            if !out.contains(&b) && mentions(cx, b, &[x])? {
+                out.push(b);
+            }
+        }
+        for &a in args {
+            branch_bases(cx, a, x, out)?;
+        }
+    }
+    Ok(())
+}
+
+/// The finite points of one range with the zeros of the [`branch_bases`] strictly inside each piece added, as
+/// exact numbers: `solve(g == 0 and a < x and x < b, x, reals)` under a time limit of half a second, its solutions
+/// kept only when they are numbers. `None` when the points are not all finite numbers, nothing depends on `x`, or
+/// no zero was found inside the pieces or exactly at their ends.
+fn interior_zeros<'h>(
+    cx: &mut NativeCx<'_, '_, 'h>,
+    ar: &Arith<'h, Heap>,
+    f: T<'h>,
+    x: Sym,
+    points: &[Point<'h>],
+) -> Res<Option<Vec<Point<'h>>>> {
+    let h = cx.heap();
+    let mut ends = Vec::with_capacity(points.len());
+    for p in points {
+        match *p {
+            Point::Num(t, v) => ends.push((t, v)),
+            _ => return Ok(None),
+        }
+    }
+    let mut bases = vec![];
+    branch_bases(cx, f, x, &mut bases)?;
+    if bases.is_empty() || ends.len() < 2 {
+        return Ok(None);
+    }
+    let xt = h.sym_term(x);
+    let mut found: Vec<(T<'h>, f64)> = vec![];
+    for w in ends.windows(2) {
+        let ((a, av), (b, bv)) = (w[0], w[1]);
+        let (lo, hi) = if av <= bv { (a, b) } else { (b, a) };
+        for &g in &bases {
+            let cond = h.call(
+                h.sym("and"),
+                &[h.call(h.sym("equal"), &[g, h.int(0)]), h.call(h.sym("less"), &[lo, xt]), h.call(h.sym("less"), &[xt, hi])],
+            );
+            let solve = h.call(h.sym("solve"), &[cond, xt, h.sym_term(h.sym("reals"))]);
+            let r = cx.eval(h.call(h.sym("time_constrained"), &[solve, h.real(0.5)]))?;
+            let Some(sols) = cx.as_list(r).map(<[_]>::to_vec) else { continue };
+            for sol in sols {
+                let rule = cx.as_list(sol).and_then(|s| if s.len() == 1 { Some(s[0]) } else { None });
+                let Some(View::App { args: &[_, v], .. }) = rule.map(|r| h.view(r)) else { continue };
+                let nv = cx.eval(h.call(h.sym("n"), &[v]))?;
+                let Some(Num::Real(r)) = ar.num(nv) else { continue };
+                let r = r.to_f64();
+                let inside = r > av.min(bv) && r < av.max(bv);
+                if inside && r.is_finite() && !found.iter().any(|&(_, q)| q == r) {
+                    found.push((v, r));
+                }
+            }
+        }
+    }
+    if found.is_empty() {
+        // no zero inside the pieces: the pieces as given when a base vanishes exactly at one of their ends (the
+        // points of the zeros given by the caller)
+        let mut at_end = false;
+        for &(t, _) in &ends {
+            for &g in &bases {
+                let v = cx.eval(mc_numfn::replace(h, g, &mut |u| (u == xt).then_some(t)))?;
+                at_end |= matches!(h.view(v), View::Int(0));
+            }
+        }
+        return Ok(at_end.then(|| ends.into_iter().map(|(t, v)| Point::Num(t, v)).collect()));
+    }
+    let dir = if ends[ends.len() - 1].1 >= ends[0].1 { 1.0 } else { -1.0 };
+    let mut all: Vec<(T<'h>, f64)> = ends.into_iter().chain(found).collect();
+    all.sort_by(|p, q| (dir * p.1).total_cmp(&(dir * q.1)));
+    Ok(Some(all.into_iter().map(|(t, v)| Point::Num(t, v)).collect()))
 }
 
 /// Builds the machine integrand of a substituted expression in the given variables (real compiled, or complex

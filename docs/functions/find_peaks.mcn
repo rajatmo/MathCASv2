@@ -21,6 +21,9 @@
 #% item
 # `data` may also be a list of pairs `[x, y]`; the positions are then values of `x`.
 
+#% item
+# Of a time series `time_series(values, times)` (or temporal data) the result is the time series of its peaks, each at its time.
+
 #% section
 # Examples
 
@@ -49,6 +52,14 @@ find_peaks(v, 0, 3)
 find_peaks(v, 0, 0, 5.1)
 #% output
 #= [[11/2, 6], [11, 7]]
+
+#% subsection
+# Scope
+
+#% cell
+find_peaks(time_series([3, 5, 4, 7, 1], [10, 20, 30, 40, 50]))
+#% output
+#= time_series([5, 7], [20, 40])
 
 #% section
 # See also

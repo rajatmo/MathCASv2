@@ -61,5 +61,5 @@ pub use inspect::RuleView;
 pub use matcher::{Binds, Val};
 pub use native::{set_test_slowdown, Allowance, ElemFn, LoopSignal, Native, NativeCx, Pattern, Reply};
 pub use eval::{Budget, ParFn, Sub};
-pub use pat::{DefError, Pat, Ty};
+pub use pat::{DefError, Pat, RealTy, Ty};
 pub use profile::{CallKind, ProfileLine};

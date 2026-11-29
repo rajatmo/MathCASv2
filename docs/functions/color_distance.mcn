@@ -22,8 +22,16 @@ color_distance(red, [orange, pink, blue])
 #% output
 #= [0.37888028233634435, 0.574549881161756, 1.8401141640394665]
 
+#% text
+# Of an image and a colour: the gray image of each pixel's difference from the colour (the samples of an image lie in [0, 1], so differences above 1 are drawn as 1). A red, a green, a blue and a white pixel:
+
+#% cell
+image_data(color_distance(image([[[1, 0, 0], [0, 1, 0]], [[0, 0, 1], [1, 1, 1]]]), red, distance_function: "DeltaL"))
+#% output
+#= [[[0.0], [0.33725490196078434]], [[0.24705882352941178], [0.4588235294117647]]]
+
 #% section
 # See also
 
 #% text
-# `graphics`, `graphics3d`
+# `nearest`, `color_negate`, `chromaticity_plot`, `graphics`

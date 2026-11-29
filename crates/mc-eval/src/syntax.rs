@@ -51,7 +51,7 @@ use crate::defs::{Attributes, Hold};
 use crate::eval::{Kernel, Res};
 use crate::index::RuleRhs;
 use crate::native::{Native, NativeCx, Reply};
-use crate::pat::{alt, blank, cond_term, named, seq0, seq1, typed, var, DefError, Pat, Ty, MAX_PATTERN_DEPTH};
+use crate::pat::{alt, blank, cond_term, named, seq0, seq1, typed, var, DefError, Pat, RealTy, Ty, MAX_PATTERN_DEPTH};
 use mc_core::{Heap, Raw, Store, Sym, View, T};
 
 /// The head symbols of the shapes.
@@ -175,6 +175,18 @@ pub(crate) fn type_of(h: &Heap, t: T<'_>) -> Result<Ty, DefError> {
         if h.sym_name(s) == "Head" {
             return sym_of(h, f).map(Ty::Head).ok_or(DefError::UnknownType);
         }
+        // `Complex[T]`: a complex number with parts of the real type `T`
+        if h.sym_name(s) == "Complex" {
+            return Ok(match type_of(h, f)? {
+                Ty::Real | Ty::Number => Ty::Complex,
+                Ty::Integer => Ty::ComplexOf(RealTy::Integer),
+                Ty::Rational => Ty::ComplexOf(RealTy::Rational),
+                Ty::MachineReal => Ty::ComplexOf(RealTy::MachineReal),
+                Ty::Ball => Ty::ComplexOf(RealTy::Ball),
+                Ty::Float => Ty::ComplexOf(RealTy::Float),
+                _ => return Err(DefError::UnknownType),
+            });
+        }
     }
     let Some(s) = sym_of(h, t) else { return Err(DefError::UnknownType) };
     Ok(match h.sym_name(s).as_str() {
@@ -183,7 +195,7 @@ pub(crate) fn type_of(h: &Heap, t: T<'_>) -> Result<Ty, DefError> {
         "machine_real" | "MachineReal" => Ty::MachineReal,
         "ball" | "Ball" => Ty::Ball,
         "real" | "Real" => Ty::Real,
-        "number" | "Number" => Ty::Number,
+        "number" | "Number" | "Num" => Ty::Number,
         "string" | "String" | "Str" => Ty::String,
         "symbol" | "Symbol" | "Sym" => Ty::Symbol,
         "Rat" => Ty::Rational,

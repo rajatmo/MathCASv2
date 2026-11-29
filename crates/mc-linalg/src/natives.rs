@@ -158,9 +158,19 @@ fn quantity_entries<'h>(h: &'h Heap, args: &[T<'h>]) -> bool {
         })
 }
 
+/// Is one of the arguments a structured array (`structured_array(structure, dims, data)`)? Its functions are the
+/// rules of the lists library (by structure, or on the dense form when it fits), tried when the native declines.
+pub(crate) fn structured_argument<'h>(h: &'h Heap, args: &[T<'h>]) -> bool {
+    let sa = h.sym_term(h.sym("structured_array"));
+    args.iter().any(|&a| matches!(h.view(a), View::App { head, .. } if head == sa))
+}
+
 impl Native for LinalgNative {
     fn call<'h>(&self, cx: &mut NativeCx<'_, '_, 'h>, _t: T<'h>, args: &[T<'h>]) -> Res<Reply<'h>> {
         let h = cx.heap();
+        if structured_argument(h, args) {
+            return Ok(Reply::Decline);
+        }
         // eigenvalues(m, k), eigenvectors(m, k), eigensystem(m, k): the first k (k < 0: the last -k), in the order
         // of decreasing modulus
         if let (Fun::Eigenvalues | Fun::Eigenvectors | Fun::Eigensystem, [m, k]) = (self.f, args) {
@@ -253,6 +263,10 @@ pub struct NormalNumericArray {
 impl Native for NormalNumericArray {
     fn call<'h>(&self, cx: &mut NativeCx<'_, '_, 'h>, t: T<'h>, args: &[T<'h>]) -> Res<Reply<'h>> {
         let h = cx.heap();
+        // normal(structured_array(...)): the dense matrix, by the rule of the lists library
+        if structured_argument(h, args) {
+            return Ok(Reply::Decline);
+        }
         if let [x] = args {
             if let View::App { head, args: parts } = h.view(*x) {
                 if matches!(h.view(head), View::Sym(s) if h.sym_name(s) == "numeric_array") && (2..=3).contains(&parts.len()) {

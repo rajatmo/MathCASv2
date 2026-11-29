@@ -43,8 +43,8 @@ fn undefined_samples() {
     assert!((number("n_integrate(sin(x)/x, [x, -2, 2])") - 3.2108259536).abs() < 1e-7);
     assert!((number("n_integrate(x/(exp(x) - 1), [x, -1, 1])") - 2.0550092683).abs() < 1e-8);
     // an integrable singularity in the middle splits the range (the value is complex: x^(-1/2) for x < 0)
-    let v = run("n_integrate(1/sqrt(x), [x, -1, 1])");
-    assert!(v.starts_with("complex(1.99999"), "{v}");
+    // (2 - 2i: 2 from [0, 1], -2i from [-1, 0])
+    assert_eq!(run("abs(n_integrate(1/sqrt(x), [x, -1, 1]) - (2 - 2*im)) < 10^-12"), "true");
 }
 
 #[test]

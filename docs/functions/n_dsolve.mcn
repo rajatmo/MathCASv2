@@ -37,6 +37,12 @@
 # `events: [g == 0]` stops the solution where `g` becomes zero (with `event_action: record`, it records the points and goes on).
 
 #% subitem
+# `method: [event_locator, "Event" -> e, "EventAction" -> a, "EventLocationMethod" -> m, "Method" -> base]` stops the solution at the event `e`: a zero of an expression, or a condition (such as `y(t) > 100` or `not is_machine_number(y(t))`) that becomes true. The action is `"StopIntegration"` or `throw(expr, "StopIntegration")`, which evaluates `expr` with the variable at the time of the event; `m = "StepBegin"` places the event at the start of the step in which it occurs, also where every step tried leaves the machine range. The variable's range may then end at `inf`.
+
+#% subitem
+# `method: [projection, "Invariants" -> [i1, ...], "Method" -> base]` keeps the invariants at their initial values: after every step the state is projected back onto the set where they hold (standard projection, Hairer, Lubich and Wanner, Geometric Numerical Integration, IV.4).
+
+#% subitem
 # `digits: d` solves with Taylor series at `d` decimal digits; values of the solution are then balls.
 
 #% subitem
@@ -177,6 +183,30 @@ y(1) /. s3
 
 #% cell
 fall = n_dsolve([h'(t) == v(t), v'(t) == -9.81, h(0) == 10, v(0) == 0], [h, v], [t, 0, 5], events: [h(t) == 0])
+
+#% text
+# The energy of the harmonic oscillator kept exactly by projection over ten thousand periods:
+
+#% cell
+osc = n_dsolve([x''(t) + x(t) == 0, x(0) == 1, x'(0) == 0], x, [t, 0, 20000*pi], max_steps: inf, method: [projection, "Invariants" -> [x(t)^2 + x'(t)^2]]);
+
+#% cell
+abs(rewrite(x(20000*pi)^2 + x'(20000*pi)^2, first(osc)) - 1) < 10^-10
+#% output
+#= true
+
+#% text
+# The solution of x'' - 10 x' + x == 0 grows like exp(9.9 t); the event stops it where it leaves the machine numbers, and the action keeps that time:
+
+#% cell
+n_dsolve([x''(t) - 10*x'(t) + x(t) == 0, x(0) == 1, x'(0) == 0], x, [t, inf], method: [event_locator, "Event" :> not is_machine_number(x(t)), "EventAction" :> throw(stop = t, "StopIntegration"), "EventLocationMethod" -> "StepBegin"]);
+#% output
+#= [x -> interpolating_function("x", [0.0, 71.57483424707523], 14090, "367abe2189395727")]
+
+#% cell
+stop > 70 and stop < 73
+#% output
+#= true
 
 #% subsection
 # Possible issues

@@ -107,6 +107,8 @@ pub enum Fill {
     Positive,
     /// inside when the curve winds about it a negative number of times (clockwise)
     Negative,
+    /// inside when the curve winds about it at least twice, in either sense (`|w| >= 2`)
+    Twice,
 }
 
 /// The winding number of the closed rings about `p` (anticlockwise turns positive).
@@ -134,6 +136,7 @@ fn inside_fill(p: P, rings: &[Vec<P>], fill: Fill) -> bool {
         Fill::NonZero => winding(p, rings) != 0,
         Fill::Positive => winding(p, rings) > 0,
         Fill::Negative => winding(p, rings) < 0,
+        Fill::Twice => winding(p, rings).abs() >= 2,
     }
 }
 

@@ -115,10 +115,11 @@ fn distance_matrix_of_nominal_and_mixed_features() {
 fn structured_target_gives_the_ordinary_matrix() {
     assert_eq!(ev("lower_triangularize([[1, 2, 3], [4, 5, 6], [7, 8, 9]], target_structure: structured)"), "[[1, 0, 0], [4, 5, 0], [7, 8, 9]]");
     assert_eq!(ev("upper_triangularize([[1, 2, 3], [4, 5, 6], [7, 8, 9]], target_structure: structured)"), "[[1, 2, 3], [0, 5, 6], [0, 0, 9]]");
-    assert_eq!(ev("toeplitz_matrix(4, target_structure: structured) === toeplitz_matrix(4)"), "true");
+    // identity, Toeplitz and Hankel matrices become structured arrays of the same matrix
+    assert_eq!(ev("normal(toeplitz_matrix(4, target_structure: structured)) === toeplitz_matrix(4)"), "true");
     assert_eq!(ev("hilbert_matrix(4, target_structure: structured) === hilbert_matrix(4)"), "true");
     assert_eq!(ev("rotation_matrix(pi/2, target_structure: structured) === rotation_matrix(pi/2)"), "true");
-    assert_eq!(ev("identity_matrix(3, target_structure: structured) === identity_matrix(3)"), "true");
+    assert_eq!(ev("normal(identity_matrix(3, target_structure: structured)) === identity_matrix(3)"), "true");
     assert_eq!(ev("diagonal_matrix([1, 2], target_structure: structured) === diagonal_matrix([1, 2])"), "true");
     // the factor is the one without the option: the product of its transpose and itself is the input
     assert_eq!(ev("let u = cholesky([[4, 2], [2, 3]], target_structure: structured); dot(transpose(u), u)"), "[[4, 2], [2, 3]]");

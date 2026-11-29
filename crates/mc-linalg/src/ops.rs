@@ -39,6 +39,11 @@ pub fn identity_matrix<'h>(env: &Env<'h>, args: &[T<'h>]) -> WorkResult<Out<'h>>
             None => return Ok(Out::Done(env.bad_argument(1))),
         },
     };
+    // target_structure: structured (and automatic beyond the dense limit): the structured array of the lists
+    // library
+    if r > 0 && c > 0 && (opts.structured || (opts.automatic && r.saturating_mul(c) > MAX_ENTRIES as i64)) {
+        return Ok(Out::Decline);
+    }
     if !(0..=1 << 14).contains(&r) || !(0..=1 << 14).contains(&c) {
         return Ok(Out::Done(env.bad_argument(1)));
     }
@@ -70,16 +75,21 @@ pub fn identity_matrix<'h>(env: &Env<'h>, args: &[T<'h>]) -> WorkResult<Out<'h>>
     Ok(Out::Done(env.h().int_array(&[r, c], &a)))
 }
 
-/// The options of the matrix constructors: `target_structure: dense | sparse | automatic` (all give the
-/// dense list form; `structured` and other values are declined) and `working_precision: d`.
+/// The options of the matrix constructors: `target_structure: dense | sparse | automatic | structured` (the
+/// dense list form; a constructor declines `structured`, and `automatic` beyond the dense limit, for the
+/// structured arrays of the lists library) and `working_precision: d`.
 pub(crate) struct CtorOptions {
     pub(crate) precision_bits: Option<u64>,
+    /// `target_structure: structured`
+    pub(crate) structured: bool,
+    /// `target_structure: automatic`
+    pub(crate) automatic: bool,
 }
 
 /// The arguments without a trailing `options(...)`, and the options (`None`: an option this function declines).
 pub(crate) fn options<'a, 'h>(env: &Env<'h>, args: &'a [T<'h>]) -> (&'a [T<'h>], Option<CtorOptions>) {
     let h = env.h();
-    let mut o = CtorOptions { precision_bits: None };
+    let mut o = CtorOptions { precision_bits: None, structured: false, automatic: false };
     let Some((&last, rest)) = args.split_last() else { return (args, Some(o)) };
     let View::App { head, args: rules } = h.view(last) else { return (args, Some(o)) };
     if head != env.sym("options") {
@@ -90,12 +100,12 @@ pub(crate) fn options<'a, 'h>(env: &Env<'h>, args: &'a [T<'h>]) -> (&'a [T<'h>],
         let View::Sym(name) = h.view(k) else { return (rest, None) };
         match h.sym_name(name).as_str() {
             "target_structure" => {
-                let ok = match h.view(v) {
-                    View::Sym(s) => matches!(h.sym_name(s).as_str(), "dense" | "sparse" | "automatic" | "auto" | "structured"),
-                    _ => false,
-                };
-                if !ok {
-                    return (rest, None);
+                let View::Sym(s) = h.view(v) else { return (rest, None) };
+                match h.sym_name(s).as_str() {
+                    "dense" | "sparse" => {}
+                    "automatic" | "auto" => o.automatic = true,
+                    "structured" => o.structured = true,
+                    _ => return (rest, None),
                 }
             }
             "working_precision" => match env.int(v) {
@@ -113,7 +123,7 @@ pub(crate) fn options<'a, 'h>(env: &Env<'h>, args: &'a [T<'h>]) -> (&'a [T<'h>],
 /// square of the size v needs unless a size is given (v then cut or padded with zeros).
 pub fn diagonal_matrix<'h>(env: &Env<'h>, args: &[T<'h>]) -> WorkResult<Out<'h>> {
     let (args, opts) = options(env, args);
-    if opts.is_none_or(|o| o.precision_bits.is_some()) {
+    if opts.as_ref().is_none_or(|o| o.precision_bits.is_some()) {
         return Ok(Out::Decline);
     }
     let (v, k, size) = match args {
@@ -144,6 +154,10 @@ pub fn diagonal_matrix<'h>(env: &Env<'h>, args: &[T<'h>]) -> WorkResult<Out<'h>>
         },
     };
     if rows.checked_mul(cols).is_none_or(|c| c > MAX_ENTRIES) {
+        // target_structure: automatic or structured beyond the dense limit: the structured array of the lists library
+        if opts.as_ref().is_some_and(|o| o.automatic || o.structured) {
+            return Ok(Out::Decline);
+        }
         return Err(Halt::Memory);
     }
     let zero = env.h().int(0);

@@ -55,6 +55,14 @@ to_character_code("aâα", "ISO8859-1")
 #% output
 #= [97, 226, none]
 
+#% text
+# The Latin/Greek encoding ISO 8859-7:
+
+#% cell
+to_character_code("αβγ", "ISO8859-7")
+#% output
+#= [225, 226, 227]
+
 #% section
 # See also
 

@@ -304,9 +304,22 @@ impl Native for Apply {
             }
             return Ok(Reply::Done(cx.list(&out)));
         }
+        // a region: its image, `transformed_region(region, f)` (the region functions reduce it where they can)
+        if let View::App { head: rh, .. } = h.view(*p) {
+            if matches!(h.view(rh), View::Sym(s) if REGIONS.contains(&h.sym_name(s).as_str())) {
+                return Ok(Reply::Again(h.call(h.sym("transformed_region"), &[*p, head])));
+            }
+        }
         Ok(Reply::Decline)
     }
 }
+
+/// The heads of regions a transformation function maps to their `transformed_region`.
+const REGIONS: &[&str] = &[
+    "disk", "ball", "rectangle", "cuboid", "circle", "sphere", "ellipsoid", "annulus", "triangle", "tetrahedron", "simplex",
+    "parallelogram", "parallelepiped", "implicit_region", "parametric_region", "half_plane", "half_space", "cone", "cylinder",
+    "region_union", "region_intersection", "region_difference",
+];
 
 /// `normal(g)` of a transformed primitive: `geometric_transformation(g, f)`, `translate(g, v)`, `rotate(g, ...)` and
 /// `scale(g, ...)` of a point, line, polygon, triangle, cuboid, sphere, ball or cylinder become the primitive with

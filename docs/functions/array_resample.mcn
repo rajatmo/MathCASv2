@@ -108,6 +108,15 @@ array_resample([1, 3, 2, 5, 4], 9, resampling: cubic)
 #% output
 #= [1.0, 2.188466520526789, 3.000000000000001, 2.3725952641916455, 2.0, 3.4461524227066325, 5.000000000000001, 4.842795044981829, 4.000000000000001]
 
+#% text
+# `antialiasing: true` smooths an axis sampled more sparsely than its data (each element the tent-weighted mean of its
+# neighbours) before sampling it:
+
+#% cell
+array_resample([2, 1, 2, 1, 2], 3, padding: reflected, antialiasing: true)
+#% output
+#= [3/2, 3/2, 3/2]
+
 #% subsection
 # Properties and relations
 

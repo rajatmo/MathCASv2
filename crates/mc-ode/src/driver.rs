@@ -6,6 +6,7 @@ use crate::dopri::Dopri;
 use crate::events::Events;
 use crate::model::Model;
 use crate::options::{EventAction, Method, Tolerance};
+use crate::projection::Projection;
 use crate::rodas::Rodas;
 use crate::step::{initial_step, Attempt, Stepper};
 use mc_eval::{NativeCx, Res};
@@ -54,11 +55,14 @@ pub(crate) struct Run {
 /// Halvings of the step size tried when a stage is not numeric (it may have left the domain of F).
 const NOT_NUMERIC_RETRIES: u32 = 8;
 
-/// Integrate `m` from `(t0, y0)` to `t1` (in either direction).
+/// Integrate `m` from `(t0, y0)` to `t1` (in either direction), projecting the state onto the invariants after
+/// every accepted step when `proj` is given.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn integrate<'h>(
     cx: &mut NativeCx<'_, '_, 'h>,
     m: &mut Model<'h>,
     mut events: Option<&mut Events<'h>>,
+    mut proj: Option<&mut Projection<'h>>,
     t0: f64,
     y0: &[f64],
     t1: f64,
@@ -80,6 +84,12 @@ pub(crate) fn integrate<'h>(
     }
     if let Some(ev) = events.as_deref_mut() {
         if !ev.start(cx, t0, &y)? {
+            run.end = End::NotNumeric(t0, y);
+            return Ok(run);
+        }
+    }
+    if let Some(p) = proj.as_deref_mut() {
+        if !p.start(cx, t0, &y)? {
             run.end = End::NotNumeric(t0, y);
             return Ok(run);
         }
@@ -112,6 +122,16 @@ pub(crate) fn integrate<'h>(
             }
             Attempt::NotNumeric(tp, yp) => {
                 if retries >= NOT_NUMERIC_RETRIES {
+                    // an event placed at the start of its step that occurs where every step tried leaves the
+                    // machine range (a value overflows): the integration ends at the step's start
+                    if let Some(ev) = events.as_deref_mut() {
+                        if let Some(k) = ev.at_failed_step(cx, t, tp, &yp)? {
+                            ev.found.push((t, k));
+                            run.t = t;
+                            run.end = End::Event;
+                            return Ok(run);
+                        }
+                    }
                     run.end = End::NotNumeric(tp, yp);
                     break;
                 }
@@ -123,6 +143,13 @@ pub(crate) fn integrate<'h>(
                 retries = 0;
                 coefs.clear();
                 stepper.accept(&mut y, h, &mut coefs);
+                if let Some(p) = proj.as_deref_mut() {
+                    let te = if last { t1 } else { t + h };
+                    if !p.project(cx, te, &mut y)? {
+                        run.end = End::NotNumeric(te, y);
+                        break;
+                    }
+                }
                 run.steps.push(t, h, &coefs);
                 if let Some(ev) = events.as_deref_mut() {
                     match ev.check(cx, t, h, &coefs, &y)? {

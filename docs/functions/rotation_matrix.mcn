@@ -19,7 +19,7 @@
 # `rotation_matrix([u, v])` is the rotation taking the direction of `u` to that of `v`, in the plane of `u` and `v` (vectors of 2 or 3 entries); for opposite vectors in space it stays unevaluated.
 
 #% item
-# The option `target_structure` takes `dense`, `sparse`, `automatic` or `structured`; MathCAS has no structured-matrix objects, so the result is always the ordinary matrix with the same entries.
+# The option `target_structure` takes `dense`, `sparse`, `automatic`, `structured`, `orthogonal` or `unitary`. The first four give the ordinary matrix; `orthogonal` gives the matrix as a `structured_array` of the structure `orthogonal` (every rotation matrix is), `unitary` one of the structure `unitary` for a real angle (and real vectors).
 
 #% section
 # Examples

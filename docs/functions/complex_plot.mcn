@@ -43,6 +43,14 @@ complex_plot((z - 1)/(z + 1), [z, -2 - 2im, 2 + 2im])
 #% output
 #= image("complex_plot.files/complex_plot-2.svgz")
 
+#% text
+# `[z, inf]` shows the whole plane on the unit disk: the point w of the disk shows f at z = w/(1 - |w|), so the circle |z| = 1 (drawn) is at radius 1/2 and infinity at the rim. The essential singularity of sin(sqrt(z)) at infinity:
+
+#% cell
+complex_plot(sin(sqrt(z)), [z, inf])
+#% output
+#= image("complex_plot.files/complex_plot-3.svgz")
+
 #% subsection
 # Applications
 
@@ -52,7 +60,7 @@ complex_plot((z - 1)/(z + 1), [z, -2 - 2im, 2 + 2im])
 #% cell
 complex_plot(z^5 - 1, [z, -1.5 - 1.5im, 1.5 + 1.5im])
 #% output
-#= image("complex_plot.files/complex_plot-3.svgz")
+#= image("complex_plot.files/complex_plot-4.svgz")
 
 #% section
 # See also

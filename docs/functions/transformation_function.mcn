@@ -20,6 +20,14 @@ f([[1, 0], [0, 1]])
 #% output
 #= [[1/2, (1/2)*3^(1/2)], [(-1/2)*3^(1/2), 1/2]]
 
+#% text
+# Applied to a region it gives the image region (`transformed_region`), reduced where it can be: an ellipse turned by 45 degrees is an `ellipsoid` with a full matrix:
+
+#% cell
+rotation_transform(pi/4)(disk([0, 0], [2, sqrt(2)]))
+#% output
+#= ellipsoid([0, 0], [[3, 1], [1, 3]])
+
 #% section
 # See also
 

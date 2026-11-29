@@ -106,7 +106,7 @@ pub const FUNCTIONS: &[(&str, &str)] = &[
     ("region_equal", "region_equal(r1, r2, ...): whether the regions are the same set of points (regions of the line and plane polygons)"),
     ("region_within", "region_within(r1, r2): whether r2 lies inside r1"),
     ("region_disjoint", "region_disjoint(r1, r2, ...): whether no two of the regions have a point in common"),
-    ("winding_polygon", "winding_polygon(curve): the region a closed curve (points, a line, a polygon) encloses by the non-zero winding rule, as a polygon"),
+    ("winding_polygon", "winding_polygon(curve) or winding_polygon(curve, rule): the region a closed curve (points, a line, a polygon) encloses by the non-zero winding rule (or even_odd_rule, positive_rule, negative_rule, two_rule), as a polygon"),
     ("crossing_polygon", "crossing_polygon(curve): the region a closed curve encloses by the even-odd rule, as a polygon"),
     ("polygon_decomposition", "polygon_decomposition(reg): a polygon without holes (or a rectangle, triangle, box given by bounds) as a list of convex pieces polygon(corners, [1, ..., k]); polygon_decomposition(reg, triangle) as triangles"),
     ("boolean_region", "boolean_region(f, [r1, r2, ...]): the plane region of the points whose membership in r1, r2, ... satisfies the Boolean function f (and, or, xor, or a function of true/false)"),

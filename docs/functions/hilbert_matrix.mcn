@@ -16,7 +16,7 @@
 # See the usage above.
 
 #% item
-# The option `target_structure` takes `dense`, `sparse`, `automatic` or `structured`; MathCAS has no structured-matrix objects, so the result is always the ordinary matrix with the same entries.
+# The option `target_structure` takes `dense`, `sparse`, `automatic`, `structured`, `cauchy` or `hankel`. The first four give the ordinary matrix; `cauchy` gives a `structured_array` of the structure `cauchy` (entries 1/(x_i - y_j) with x_i = i and y_j = 1 - j), `hankel` one of the structure `hankel`.
 
 #% section
 # Examples

@@ -10,7 +10,7 @@
 # Details
 
 #% item
-# Numbers are compared by their difference, numeric vectors by Euclidean distance, strings by edit distance.
+# Numbers are compared by their difference, numeric vectors by Euclidean distance, strings by edit distance, colours by the CIEDE2000 colour difference (`distance_function: "CIE76"`, `"CIE94"`, `"CMC"`, `"DeltaL"`, `"DeltaC"` or `"DeltaH"` chooses another formula of `color_distance`).
 
 #% item
 # Without `n` every element at the least distance is given.
@@ -56,6 +56,19 @@ nearest([[0, 0] -> "origin", [5, 5] -> "far"], [1, 2])
 nearest(assoc(a -> 1.5, b -> 4.0), 3)
 #% output
 #= [b]
+
+#% text
+# The colours nearest to red, by perceived difference:
+
+#% cell
+nearest([orange, pink, purple, rgb_color(0.8, 0.1, 0.1), brown], red, 2)
+#% output
+#= [rgb_color(0.8, 0.1, 0.1), orange]
+
+#% cell
+nearest([orange, pink, purple, rgb_color(0.8, 0.1, 0.1), brown], red, 2, distance_function: "DeltaL")
+#% output
+#= [brown, rgb_color(0.8, 0.1, 0.1)]
 
 #% section
 # See also

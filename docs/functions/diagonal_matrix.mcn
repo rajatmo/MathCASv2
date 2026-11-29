@@ -16,7 +16,7 @@
 # The matrix has side `length(v) + abs(k)`.
 
 #% item
-# The option `target_structure` takes `dense`, `sparse`, `automatic` or `structured`; MathCAS has no structured-matrix objects, so the result is always the ordinary matrix with the same entries.
+# The option `target_structure` takes `dense`, `sparse`, `automatic` or `structured`. Up to 2^26 entries every value gives the ordinary matrix; beyond, `automatic` and `structured` give a `structured_array` of the structure `diagonal` (the diagonal and its offset), and the others are refused for lack of memory.
 
 #% section
 # Examples

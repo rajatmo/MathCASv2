@@ -266,7 +266,7 @@ const PRELUDE: &[(&str, &str)] = &[
     ("distance_matrix", "distance_matrix(points), distance_matrix(a, b): the matrix of Euclidean distances"),
     ("least_squares", "least_squares(m, b): the vector x minimizing |m . x - b| (of least norm when m is rank deficient)"),
     ("drazin_inverse", "drazin_inverse(m): the Drazin inverse of the square matrix m"),
-    ("disk_matrix", "disk_matrix(r), disk_matrix(r, d): the array of ones inside the disk (ball, ellipsoid) of radius r, zeros outside"),
+    ("structured_array", "structured_array(structure, [m, n], data): an m x n matrix kept by its structure (identity, diagonal, toeplitz, hankel, cauchy, ...), with properties s(key) and norms, products and solves by structure"),    ("disk_matrix", "disk_matrix(r), disk_matrix(r, d): the array of ones inside the disk (ball, ellipsoid) of radius r, zeros outside"),
     ("diamond_matrix", "diamond_matrix(r), diamond_matrix(r, d): the array of ones inside the diamond of radius r, zeros outside"),
     ("box_matrix", "box_matrix(r), box_matrix(r, d): the array of ones of size 2 r + 1 per dimension"),
     ("cross_matrix", "cross_matrix(r), cross_matrix(r, d): the array of ones along the axes through the centre"),

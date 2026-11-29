@@ -305,6 +305,18 @@ impl Native for ComplexPlot {
         let name = if self.three { "complex_plot3d" } else { "complex_plot" };
         let (a, o) = split(h, args);
         let [f, spec] = a.as_slice() else { return Ok(Reply::Decline) };
+        // `[z, inf]`: the whole plane, drawn on the unit disk (see `whole_plane`)
+        let whole = match cx.as_list(*spec) {
+            Some(&[z, r]) if matches!(h.view(z), View::Sym(_)) => {
+                let r = cx.eval(r)?;
+                matches!(h.view(r), View::Sym(s) if matches!(h.sym_name(s).as_str(), "inf" | "infinity" | "complex_infinity"))
+            }
+            _ => false,
+        };
+        if whole {
+            let Some(&[z, _]) = cx.as_list(*spec) else { return Ok(bad(h, name, 2)) };
+            return whole_plane(cx, *f, z, o, self.three, name);
+        }
         let spec = &crate::complex_spec(cx, *spec)?;
         let Some(&[z, lo, hi]) = cx.as_list(*spec) else { return Ok(bad(h, name, 2)) };
         if !matches!(h.view(z), View::Sym(_)) {
@@ -328,12 +340,64 @@ impl Native for ComplexPlot {
                 vals.push((x, y, complex_at(cx, *f, z, x, y)?));
             }
         }
+        render_complex(cx, &vals, n, [x0, x1, y0, y1], o, self.three, name, vec![])
+    }
+}
+
+/// `complex_plot(f, [z, inf])` and `complex_plot3d(f, [z, inf])`: the whole plane drawn on the unit disk, the point
+/// w of the disk showing f at z = w / (1 - |w|) (a radial compression: |z| = 1 at |w| = 1/2, infinity at the rim;
+/// the circle |z| = 1 is drawn). Outside the disk nothing is drawn.
+fn whole_plane<'h>(cx: &mut NativeCx<'_, '_, 'h>, f: T<'h>, z: T<'h>, o: Option<T<'h>>, three: bool, name: &'static str) -> Res<Reply<'h>> {
+    let h = cx.heap();
+    let n = if three { 61 } else { 160 };
+    let mut vals = Vec::with_capacity(n * n);
+    for j in 0..n {
+        cx.tick(1)?;
+        let y = if three { -1.0 + 2.0 * j as f64 / (n - 1) as f64 } else { 1.0 - 2.0 * (j as f64 + 0.5) / n as f64 };
+        for i in 0..n {
+            let x = if three { -1.0 + 2.0 * i as f64 / (n - 1) as f64 } else { -1.0 + 2.0 * (i as f64 + 0.5) / n as f64 };
+            let w = x.hypot(y);
+            // on the 3-D grid the rim is pulled just inside the disk
+            let w2 = if three { w.min(0.995) } else { w };
+            let v = if w < 1.0 || (three && w <= 1.0 + 1e-12) {
+                let s = if w > 0.0 { w2 / w / (1.0 - w2) } else { 1.0 };
+                complex_at(cx, f, z, x * s, y * s)?
+            } else {
+                None
+            };
+            vals.push((x, y, v));
+        }
+    }
+    let unit = h.call(h.sym("circle"), &[h.reals(&[0.0, 0.0]), h.real(0.5)]);
+    let style = h.call(h.sym("gray_level"), &[h.real(0.3)]);
+    let circle = cx.list(&[style, unit]);
+    render_complex(cx, &vals, n, [-1.0, 1.0, -1.0, 1.0], o, three, name, if three { vec![] } else { vec![circle] })
+}
+
+/// A sample of a complex function: the point (x, y) and the value as (re, im), `None` where it is not a finite number.
+type Sample = (f64, f64, Option<(f64, f64)>);
+
+/// The picture of the sampled values of a complex function: domain colouring on the grid (`three` false; `over`
+/// drawn on top), or the modulus as a surface coloured by the argument.
+#[allow(clippy::too_many_arguments)]
+fn render_complex<'h>(
+    cx: &mut NativeCx<'_, '_, 'h>,
+    vals: &[Sample],
+    n: usize,
+    [x0, x1, y0, y1]: [f64; 4],
+    o: Option<T<'h>>,
+    three: bool,
+    name: &'static str,
+    over: Vec<T<'h>>,
+) -> Res<Reply<'h>> {
+    let h = cx.heap();
+    {
         if vals.iter().all(|v| v.2.is_none()) {
             return Ok(bad(h, name, 1));
         }
-        if !self.three {
+        if !three {
             let mut cells = Vec::with_capacity(n * n * 4);
-            for &(_, _, v) in &vals {
+            for &(_, _, v) in vals {
                 match v {
                     Some((a, b)) => {
                         let c = domain_colour(a, b);
@@ -353,7 +417,9 @@ impl Native for ComplexPlot {
                 Some(o) => plot_options(cx, o, base, &[], name).unwrap_or_default(),
                 None => base,
             };
-            let extra = Extra { under: vec![raster], bounds: Some([(x0, x1), (y0, y1)]), entries: vec![] };
+            let mut under = vec![raster];
+            under.extend(over);
+            let extra = Extra { under, bounds: Some([(x0, x1), (y0, y1)]), entries: vec![] };
             return finish(cx, &[], &look, extra);
         }
         // the surface |f| over the grid, each quadrilateral coloured by the argument at its corners

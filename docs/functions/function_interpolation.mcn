@@ -18,6 +18,9 @@
 #% item
 # The function returns numbers at numeric arguments and stays unevaluated at symbolic ones.
 
+#% item
+# `f` given as a list `[value, derivatives, ...]` (a value with its gradient and Hessian) is interpolated by its value.
+
 #% section
 # Examples
 

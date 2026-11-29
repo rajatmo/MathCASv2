@@ -19,7 +19,7 @@
 # The matrix is `length(c)` by `length(r)`; the first entry of `r` is ignored.
 
 #% item
-# The option `target_structure` takes `dense`, `sparse`, `automatic` or `structured`; MathCAS has no structured-matrix objects, so the result is always the ordinary matrix with the same entries.
+# The option `target_structure` takes `dense`, `sparse`, `automatic`, `structured` or `symmetric`. `dense` and `sparse` give the ordinary matrix; `structured` gives a `structured_array` of the structure `toeplitz` (the first column and the first row); `automatic` gives the ordinary matrix up to 2^26 entries and the `structured_array` beyond; `symmetric` gives `toeplitz_matrix(c)` of a vector without non-real numbers as a `structured_array` of the structure `symmetric`.
 
 #% section
 # Examples

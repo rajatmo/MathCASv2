@@ -170,7 +170,7 @@ fn mathieu_functions_at_high_precision() {
 fn matrix_builders_refuse_what_does_not_fit() {
     let mut e = CoreEngine::new();
     assert_eq!(ev(&mut e, "memory_constrained(hankel_matrix(1000), 10^6)"), "failure(limit, memory)");
-    assert_eq!(ev(&mut e, "memory_constrained(hankel_matrix(10000, target_structure: automatic), 10^8)"), "failure(limit, memory)");
+    assert_eq!(ev(&mut e, "memory_constrained(hankel_matrix(10000, target_structure: dense), 10^8)"), "failure(limit, memory)");
     assert_eq!(ev(&mut e, "memory_constrained(toeplitz_matrix(700), 10^6)"), "failure(limit, memory)");
     assert_eq!(ev(&mut e, "{let m = constant_array(1, [600, 600]); memory_constrained(upper_triangularize(m), 10^7)}"), "failure(limit, memory)");
     holds(&mut e, "memory_constrained(memory_available() <= 10^6, 10^6)");

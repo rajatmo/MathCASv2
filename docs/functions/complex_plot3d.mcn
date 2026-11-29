@@ -29,6 +29,14 @@ complex_plot3d(1/z, [z, -1 - im, 1 + im])
 #% output
 #= image("complex_plot3d.files/complex_plot3d-1.svgz")
 
+#% text
+# `[z, inf]`: the whole plane on the unit disk, the point w showing f at z = w/(1 - |w|) (see `complex_plot`):
+
+#% cell
+complex_plot3d(exp(-z)/z^3, [z, inf])
+#% output
+#= image("complex_plot3d.files/complex_plot3d-2.svgz")
+
 #% subsection
 # Scope
 
@@ -38,7 +46,7 @@ complex_plot3d(1/z, [z, -1 - im, 1 + im])
 #% cell
 complex_plot3d(z^3 - 1, [z, -1.5 - 1.5im, 1.5 + 1.5im])
 #% output
-#= image("complex_plot3d.files/complex_plot3d-2.svgz")
+#= image("complex_plot3d.files/complex_plot3d-3.svgz")
 
 #% subsection
 # Options
@@ -49,7 +57,7 @@ complex_plot3d(z^3 - 1, [z, -1.5 - 1.5im, 1.5 + 1.5im])
 #% cell
 complex_plot3d(z^2, [z, -1 - im, 1 + im], view_point: above)
 #% output
-#= image("complex_plot3d.files/complex_plot3d-3.svgz")
+#= image("complex_plot3d.files/complex_plot3d-4.svgz")
 
 #% section
 # See also

@@ -49,6 +49,13 @@ impl Steps {
     /// Shorten the last step so that it ends at θ = `theta` (an event stopped the integration there): the
     /// polynomial is re-expressed in the shorter step's normalised time.
     pub fn truncate_last(&mut self, n: usize, theta: f64) {
+        // an event at the start of the step: the step is dropped
+        if theta == 0.0 && !self.h.is_empty() {
+            self.origin.pop();
+            self.h.pop();
+            self.coefs.truncate(self.coefs.len() - COEFS * n);
+            return;
+        }
         let Some(h) = self.h.last_mut() else { return };
         *h *= theta;
         let k = self.coefs.len() - COEFS * n;

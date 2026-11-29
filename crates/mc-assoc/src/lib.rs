@@ -247,6 +247,39 @@ functions! {
         "join_on(a, b, key): the rows of datasets a and b whose key columns agree, joined (how: inner, left, right, outer)";
 }
 
+/// The entries of the association `a` that the index `k` selects by position, when `k` is not one of its keys: `all`
+/// selects every entry, `span(i, j)` (integers, negative from the end, `all` as an end) the entries `i` to `j`, as an
+/// association. `None` for any other index (a key lookup).
+fn positional<'h>(h: &'h Heap, a: T<'h>, k: T<'h>) -> Option<T<'h>> {
+    let View::App { head, args: es } = h.view(a) else { return None };
+    let is_sym = |t: T<'h>, name: &str| matches!(h.view(t), View::Sym(s) if h.sym_name(s) == name);
+    let keyed = es.iter().any(|&e| matches!(h.view(e), View::App { args: [key, _], .. } if *key == k));
+    if keyed {
+        return None;
+    }
+    if is_sym(k, "all") {
+        return Some(a);
+    }
+    let View::App { head: s, args: [i, j] } = h.view(k) else { return None };
+    if !is_sym(s, "span") {
+        return None;
+    }
+    let n = es.len() as i64;
+    let end = |t: T<'h>, all: i64| -> Option<i64> {
+        match h.view(t) {
+            View::Int(v) if v > 0 && v <= n => Some(v),
+            View::Int(v) if v < 0 && -v <= n => Some(n + 1 + v),
+            View::Sym(_) if is_sym(t, "all") => Some(all),
+            _ => None,
+        }
+    };
+    let (lo, hi) = (end(*i, 1)?, end(*j, n)?);
+    if lo > hi + 1 {
+        return None;
+    }
+    Some(h.app(head, &es[(lo - 1) as usize..hi as usize]))
+}
+
 /// Register every function of [`FUNCTIONS`] with `k` (all strict; `is_failure` and `failure_tag` receive failures),
 /// and the argument-head rules on `assoc` that make part access a lookup (decision 1B.4):
 /// `part(a @ assoc(___), k_) := lookup(a, k)` and `part(a @ assoc(___), k_, ks__) := part(lookup(a, k), ks...)`.
@@ -265,8 +298,27 @@ pub fn install(k: &mut Kernel, h: &Heap) {
     // listable functions thread over the values of associations
     k.set_association_heads(assoc, lib.s.rule);
     let whole = || pat::named(0, pat::call(h, assoc, vec![Pat::Seq { var: None, min: 0, ty: None, mark: None }]));
-    let one: Rhs = Arc::new(move |b, h| h.call(lookup, &[b.one(0), b.one(1)]));
+    let one: Rhs = Arc::new(move |b, h| match positional(h, b.one(0), b.one(1)) {
+        Some(sel) => sel,
+        None => h.call(lookup, &[b.one(0), b.one(1)]),
+    });
     let more: Rhs = Arc::new(move |b, h| {
+        // `a[all, ks...]`, `a[i:j, ks...]`: the selected entries with the remaining indices applied to each value
+        if let Some(sel) = positional(h, b.one(0), b.one(1)) {
+            let View::App { head, args: es } = h.view(sel) else { return sel };
+            let es: Vec<T<'_>> = es
+                .iter()
+                .map(|&e| match h.view(e) {
+                    View::App { head: r, args: [k, v] } => {
+                        let mut a = vec![*v];
+                        a.extend_from_slice(b.seq(2));
+                        h.app(r, &[*k, h.call(part, &a)])
+                    }
+                    _ => e,
+                })
+                .collect();
+            return h.app(head, &es);
+        }
         let mut args = vec![h.call(lookup, &[b.one(0), b.one(1)])];
         args.extend_from_slice(b.seq(2));
         h.call(part, &args)

@@ -18,6 +18,13 @@ fn quantity_array(v, u) when is_list(v) and not is_list(u) = lang_quantities(v, 
 fn quantity_array(v, us) when is_list(v) and is_list(us) and length(us) > 0 = lang_columns(v, us)
 fn quantity_array(qs) when is_list(qs) = qs
 
+# --- variables of Boolean expressions ---
+# lang_boolean_variables(e): the symbols of e (not true or false) and its indexed variables a(1), x(2, 3) (a symbol
+# applied to integers, other than the Boolean function constructors), each once, in order of first appearance
+fn lang_boolean_variables(e) = unique(join(
+  select(unique(level(e, [-1])), v => is_symbol(v) and v !== true and v !== false),
+  cases(e, v_ when not is_atom(v) and is_symbol(head(v)) and head(v) !== boolean_function and head(v) !== boolean_counting_function and length(v) > 0 and all_true(apply(list, v), is_integer), inf)))
+
 # --- parts of uncertain numbers, operator forms ---
 # around(x, dx)("Value") and ("Uncertainty"): the parts of an uncertain number
 rule around(v_, u_)("Value") := v

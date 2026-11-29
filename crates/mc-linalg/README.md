@@ -22,6 +22,10 @@ decompositions, products and vector calculus.
 - Eigenvalues come from the factored characteristic polynomial (`mc-poly`); number fields come from `mc-algebra`;
   formula-defined functions use `mc-numeric`.
 - Kernels poll a work budget so that long computations can be stopped.
+- Structured arrays (`structured_array(structure, dims, data)`) belong to the lists library: every native declines
+  an argument that is one, so the library's rules answer by structure or on the dense form.
+- Matrix functions of rational matrices whose characteristic polynomial is squarefree with an irreducible factor of
+  degree 5 or more are given in the Lagrange-Sylvester form, one `root_sum` per entry.
 
 ## Tests
 - Unit tests in `src`, a documentation example in the crate docs, and integration tests in `tests/` for machine,

@@ -12,6 +12,9 @@
 #% item
 # The same methods as `matrix_function(log, m)`.
 
+#% item
+# A matrix of rational numbers of order 5 or more whose characteristic polynomial p has distinct roots and an irreducible factor of degree 5 or more gives its entries as `root_sum(x => p(x), x => log(x) r(x))` with polynomials r of degree below the order (the Lagrange-Sylvester form); `n` evaluates them.
+
 #% section
 # Examples
 

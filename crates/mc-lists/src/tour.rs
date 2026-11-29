@@ -5,7 +5,10 @@
 //! a larger list stays unevaluated (no heuristic tour is given as the shortest one).
 //!
 //! Distances: Euclidean between points (lists of numbers of one length), |x - y| between numbers, the edit
-//! distance (Levenshtein 1966) between strings, or `distance_function: f`. The minimum is decided on the distances
+//! distance (Levenshtein 1966) between strings, or `distance_function: f`; for a graph given by its edges
+//! `[a -> b, ...]`, the tour through its vertices by the distances of the graph (the fewest edges between two
+//! vertices, each edge taken both ways, by breadth-first search; of the two directions of the tour the one whose
+//! second vertex has the larger number). The minimum is decided on the distances
 //! as machine numbers; the length returned is the exact sum of the distances along the tour found (exact for exact
 //! points). Tours whose lengths agree to the rounding of machine numbers are treated as equally short.
 use crate::ctx::{Lib, Meter};
@@ -34,6 +37,60 @@ fn edit_distance(a: &str, b: &str) -> usize {
 
 fn is_number(h: &Heap, t: T<'_>) -> bool {
     matches!(h.view(t), View::Int(_) | View::BigInt { .. } | View::Rational { .. } | View::Real(_) | View::Ball { .. })
+}
+
+/// The ends of an edge `a -> b`.
+fn edge<'h>(h: &'h Heap, e: T<'h>) -> Option<(T<'h>, T<'h>)> {
+    match h.view(e) {
+        View::App { head, args: &[a, b] } if head == h.sym_term(h.sym("rule")) => Some((a, b)),
+        _ => None,
+    }
+}
+
+/// The vertices of a graph given by its edges, in the order they first appear.
+fn graph_vertices<'h>(h: &'h Heap, edges: &[T<'h>]) -> Vec<T<'h>> {
+    let mut vs: Vec<T<'h>> = vec![];
+    for &e in edges {
+        if let Some((a, b)) = edge(h, e) {
+            for v in [a, b] {
+                if !vs.contains(&v) {
+                    vs.push(v);
+                }
+            }
+        }
+    }
+    vs
+}
+
+/// The distances of the graph between its vertices, row by row: the fewest edges on a path (each edge taken both
+/// ways), by breadth-first search from each vertex; `None` between vertices that no path joins.
+fn graph_distances<'h>(h: &'h Heap, edges: &[T<'h>], vs: &[T<'h>]) -> Vec<Option<usize>> {
+    let n = vs.len();
+    let mut adj = vec![vec![]; n];
+    for &e in edges {
+        if let Some((a, b)) = edge(h, e) {
+            let (Some(i), Some(j)) = (vs.iter().position(|&v| v == a), vs.iter().position(|&v| v == b)) else { continue };
+            if i != j {
+                adj[i].push(j);
+                adj[j].push(i);
+            }
+        }
+    }
+    let mut out = vec![None; n * n];
+    for s in 0..n {
+        out[s * n + s] = Some(0);
+        let mut queue = std::collections::VecDeque::from([s]);
+        while let Some(u) = queue.pop_front() {
+            let du = out[s * n + u].unwrap_or(0);
+            for &v in &adj[u] {
+                if out[s * n + v].is_none() {
+                    out[s * n + v] = Some(du + 1);
+                    queue.push_back(v);
+                }
+            }
+        }
+    }
+    out
 }
 
 /// The machine value of a real term, or `None`.
@@ -96,6 +153,11 @@ pub(crate) fn find_shortest_tour<'h>(lib: &Lib, cx: &mut NativeCx<'_, '_, 'h>, t
         Some(items) => items,
         None => return Ok(Reply::Decline),
     };
+    // a graph given by its edges a -> b: the tour through its vertices (in the order they first appear) by the
+    // distances of the graph, the fewest edges between two vertices with the edges taken both ways
+    let graph = df.is_none() && !items.is_empty() && items.iter().all(|&e| edge(h, e).is_some());
+    let vertices = if graph { graph_vertices(h, items) } else { vec![] };
+    let items: &[T<'h>] = if graph { &vertices } else { items };
     let n = items.len();
     if n == 0 || n > MAX_POINTS {
         return Ok(Reply::Decline);
@@ -110,9 +172,21 @@ pub(crate) fn find_shortest_tour<'h>(lib: &Lib, cx: &mut NativeCx<'_, '_, 'h>, t
     // the distances, exact and as machine numbers
     let mut exact = vec![h.int(0); n * n];
     let mut w = vec![0.0f64; n * n];
+    if graph {
+        let edges = cx.as_list(xs).unwrap_or(&[]).to_vec();
+        for (i, d) in graph_distances(h, &edges, items).into_iter().enumerate() {
+            match d {
+                Some(k) => {
+                    exact[i] = h.int(k as i64);
+                    w[i] = k as f64;
+                }
+                None => w[i] = f64::INFINITY,
+            }
+        }
+    }
     for i in 0..n {
         for j in 0..n {
-            if i == j {
+            if i == j || graph {
                 continue;
             }
             cx.tick(1)?;
@@ -132,7 +206,14 @@ pub(crate) fn find_shortest_tour<'h>(lib: &Lib, cx: &mut NativeCx<'_, '_, 'h>, t
         }
     }
     let order = match ends {
-        None => cycle(cx, &w, n)?,
+        // a graph's tour runs the other way round: its second vertex is the larger-numbered of the two
+        // neighbours of the first
+        None => cycle(cx, &w, n)?.map(|mut o| {
+            if graph && o.len() > 3 && o[1] < o[o.len() - 2] {
+                o.reverse();
+            }
+            o
+        }),
         Some((s, e)) => path(cx, &w, n, s, e)?,
     };
     // no tour of finite length (infinite distances): failure(not_found, ...)

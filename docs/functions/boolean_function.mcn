@@ -71,6 +71,14 @@ boolean_function([[true, true, false] -> true, [false, true, true] -> false], [x
 #% output
 #= not z
 
+#% text
+# Rules may have patterns on the left; each assignment takes the value of the last rule it matches:
+
+#% cell
+boolean_function([[true, true, false] -> true, [false, __] -> false], [x, y, z])
+#% output
+#= x
+
 #% subsection
 # Options
 

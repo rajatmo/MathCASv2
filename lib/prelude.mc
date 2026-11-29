@@ -296,8 +296,11 @@ fn nl_bin_cells(pts, specs) = {
 }
 fn nl_bin_grid(dims, flat) = fold((acc, d) => partition(acc, d), flat, reverse(rest(dims)))
 fn bin_counts(pts, s1, s2, rest...) when is_list(pts) = {
-  let c = nl_bin_cells(pts, join([s1, s2], rest))
-  if head(c) === failure then c else {
+  # a grid of 2^20 cells or more (the size from which sparse_array keeps its compressed form): the counts as a
+  # sparse array (ls_bin_sparse in lib/lists.mc)
+  let sp = ls_bin_sparse(pts, join([s1, s2], rest))
+  let c = if sp === null then nl_bin_cells(pts, join([s1, s2], rest)) else sp
+  if head(c) === failure or head(c) === sparse_array then c else {
     let t = counts(map(first, c[2]))
     nl_bin_grid(c[1], map(i => lookup(t, i, 0), range(product(c[1]))))
   }
@@ -426,7 +429,9 @@ fn design_matrix(data, funs, xv) when is_list(data) and is_list(funs) = {
 # squared residual plus lambda times the squared norm of the coefficients (the normal equations with lambda added
 # to the diagonal; Tikhonov, Solution of incorrectly formulated problems, 1963); [lasso, lambda] or [l1, lambda]
 # minimises the squared residual plus lambda times the sum of the absolute coefficients (many coefficients become 0)
-fn fit(data, funs, xv; fit_regularization = none) when is_list(data) and is_list(funs) = {
+# the option norm_function: f minimises f of the residual vector instead (ls_fit_norm in lib/lists.mc: the 1- and
+# inf-norms by linear optimization, ["HuberPenalty", M] by reweighted least squares, any other f numerically)
+fn fit(data, funs, xv; fit_regularization = none, norm_function = none) when is_list(data) and is_list(funs) = {
   let vs = if is_list(xv) then xv else [xv]
   let num = v => if is_inexact(v) then v else n(v)
   let rows = if every(data, d => not is_list(d)) then map(i => [i, data[i]], range(length(data))) else data
@@ -437,8 +442,10 @@ fn fit(data, funs, xv; fit_regularization = none) when is_list(data) and is_list
   let c = if ridge then {
     let m = length(funs)
     linear_solve(dot(transpose(a), a) + n(fit_regularization[2])*identity_matrix(m), dot(transpose(a), y))
-  } else if lasso then pr_lasso(a, y, n(fit_regularization[2])) else dot(pseudo_inverse(a), y)
-  sum(map(j => c[j]*funs[j], range(length(funs))))
+  } else if lasso then pr_lasso(a, y, n(fit_regularization[2]))
+  else if not (norm_function === none) then ls_fit_norm(a, y, norm_function)
+  else ls_fit_ls(a, y)
+  if head(c) === failure then c else sum(map(j => c[j]*funs[j], range(length(funs))))
 }
 
 # pr_lasso(a, y, lambda): the coefficients c minimising |y - a c|^2 + lambda |c|_1 by cyclic coordinate descent with
@@ -505,7 +512,7 @@ fn coordinate_bounding_box(pts, rest...) when is_list(pts) = transpose(apply(coo
 fn coordinate_bounds_array(bs) when is_list(bs) = coordinate_bounds_array(bs, 1, 0)
 fn coordinate_bounds_array(bs, d) when is_list(bs) = coordinate_bounds_array(bs, d, 0)
 fn coordinate_bounds_array(bs, d, o, pad) when is_list(bs) = coordinate_bounds_array(coordinate_bounds(transpose(bs), pad), d, o)
-fn coordinate_bounds_array(bs, d, o) when is_list(bs) and every(bs, b => is_list(b) and length(b) == 2) = {
+fn coordinate_bounds_array(bs, d, o) when is_list(bs) and every(bs, b => is_list(b) and length(b) == 2) = if some(flatten(bs), q => is_match(q, quantity(_, _))) then nl_cba_quantities(bs, d, o) else {
   let at = (s, i) => if is_list(s) then s[i] else s
   let axis = i => {
     let a = bs[i][1]
@@ -820,12 +827,12 @@ rule subset_replace(r_)(xs_) := subset_replace(xs, r)
 fn boolean_table(e, vars) when is_list(vars) = map(vals => rewrite(e, map(i => vars[i] -> vals[i], range(length(vars)))), tuples([true, false], length(vars)))
 
 # is_tautology(e), is_tautology(e, vars): whether the Boolean expression e is true for every assignment of its
-# variables (the symbols in it, at most 20); is_satisfiable(e), is_satisfiable(e, vars): whether it is true for
-# some. Stays unevaluated when a value is not true or false.
-fn is_tautology(e) = is_tautology(e, select(unique(level(e, [-1])), v => is_symbol(v) and v !== true and v !== false))
+# variables (the symbols and indexed variables a(1) in it, at most 20); is_satisfiable(e), is_satisfiable(e, vars):
+# whether it is true for some. Stays unevaluated when a value is not true or false.
+fn is_tautology(e) = is_tautology(e, lang_boolean_variables(e))
 fn is_tautology(e, vars) when is_list(vars) and length(vars) <= 20 and all_true(boolean_table(e, vars), b => b === true or b === false) =
   all_true(boolean_table(e, vars), b => b === true)
-fn is_satisfiable(e) = is_satisfiable(e, select(unique(level(e, [-1])), v => is_symbol(v) and v !== true and v !== false))
+fn is_satisfiable(e) = is_satisfiable(e, lang_boolean_variables(e))
 fn is_satisfiable(e, vars) when is_list(vars) and length(vars) <= 20 and all_true(boolean_table(e, vars), b => b === true or b === false) =
   any_true(boolean_table(e, vars), b => b === true)
 
@@ -1053,13 +1060,14 @@ fn upper_triangularize(m, k: Int) when is_matrix(m) = {
   let z = if every(flatten(m), x => is_machine_number(x)) then 0.0 else 0
   pr_matrix(length(m), length(m[1]), (i, j) => if j - i >= k then m[i][j] else z)
 }
-# target_structure: dense, sparse, automatic and structured give the dense list form (there are no structured-matrix
-# objects), as for the matrix constructors of mc-linalg; other structures are not done and the call stays
+# target_structure: dense, sparse, automatic and structured give the dense list form, as for the matrix constructors
+# of mc-linalg, except where the lists library makes a structured array (ls_sa_want: Hankel and Toeplitz matrices
+# with structured, or automatic beyond the dense limit); other structures are not done and the call stays
 fn pr_dense_structure(s) = s === dense or s === sparse or s === automatic or s === structured
-rule hankel_matrix(c_, target_structure: s_) := hankel_matrix(c) when pr_dense_structure(s)
-rule hankel_matrix(c_, r_, target_structure: s_) := hankel_matrix(c, r) when pr_dense_structure(s)
-rule toeplitz_matrix(c_, target_structure: s_) := toeplitz_matrix(c) when pr_dense_structure(s)
-rule toeplitz_matrix(c_, r_, target_structure: s_) := toeplitz_matrix(c, r) when pr_dense_structure(s)
+rule hankel_matrix(c_, target_structure: s_) := hankel_matrix(c) when pr_dense_structure(s) and not ls_sa_want(s, ls_sa_order(c)^2)
+rule hankel_matrix(c_, r_, target_structure: s_) := hankel_matrix(c, r) when pr_dense_structure(s) and not (is_list(c) and is_list(r) and ls_sa_want(s, length(c)*length(r)))
+rule toeplitz_matrix(c_, target_structure: s_) := toeplitz_matrix(c) when pr_dense_structure(s) and not ls_sa_want(s, ls_sa_order(c)^2)
+rule toeplitz_matrix(c_, r_, target_structure: s_) := toeplitz_matrix(c, r) when pr_dense_structure(s) and not (is_list(c) and is_list(r) and ls_sa_want(s, length(c)*length(r)))
 rule upper_triangularize(m_, target_structure: s_) := upper_triangularize(m) when pr_dense_structure(s) and is_matrix(m)
 rule upper_triangularize(m_, k_, target_structure: s_) := upper_triangularize(m, k) when pr_dense_structure(s) and is_matrix(m)
 rule lower_triangularize(m_, target_structure: s_) := lower_triangularize(m) when pr_dense_structure(s) and is_matrix(m)

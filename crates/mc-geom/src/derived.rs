@@ -41,7 +41,8 @@ fn curve<'h>(cx: &mut NativeCx<'_, '_, 'h>, t: T<'h>) -> Res<Option<(Vec<P>, boo
 /// `winding_polygon(curve)` (non-zero rule) and `crossing_polygon(curve)` (even-odd rule).
 ///
 /// A second argument names the rule: `nonzero_rule`, `even_odd_rule` (or `odd_rule`), `positive_rule` (the curve winds
-/// about the point anticlockwise), `negative_rule` (clockwise). Options of the polygon (`vertex_colors: ...`) are kept
+/// about the point anticlockwise), `negative_rule` (clockwise), `two_rule` (the curve winds about the point at
+/// least twice, in either sense); the names may also be given as strings ("NonzeroRule", "TwoRule", ...). Options of the polygon (`vertex_colors: ...`) are kept
 /// when the curve is one simple closed polygon (the region is the polygon itself, its corners those of the curve);
 /// otherwise the call stays as it is.
 pub fn enclosed<'h>(cx: &mut NativeCx<'_, '_, 'h>, a: &[T<'h>], fill: Fill) -> Res<Reply<'h>> {
@@ -52,16 +53,21 @@ pub fn enclosed<'h>(cx: &mut NativeCx<'_, '_, 'h>, a: &[T<'h>], fill: Fill) -> R
     };
     let (c, fill) = match a {
         [c] => (c, fill),
-        [c, r] => match h.view(*r) {
-            mc_core::View::Sym(s) => match h.sym_name(s).as_str() {
-                "nonzero_rule" => (c, Fill::NonZero),
-                "even_odd_rule" | "odd_rule" => (c, Fill::EvenOdd),
-                "positive_rule" => (c, Fill::Positive),
-                "negative_rule" => (c, Fill::Negative),
+        [c, r] => {
+            let name = match h.view(*r) {
+                mc_core::View::Sym(s) => h.sym_name(s).to_string(),
+                mc_core::View::Str(s) => s.to_string(),
                 _ => return Ok(Reply::Decline),
-            },
-            _ => return Ok(Reply::Decline),
-        },
+            };
+            match name.as_str() {
+                "nonzero_rule" | "NonzeroRule" => (c, Fill::NonZero),
+                "even_odd_rule" | "odd_rule" | "EvenOddRule" | "OddRule" => (c, Fill::EvenOdd),
+                "positive_rule" | "PositiveRule" => (c, Fill::Positive),
+                "negative_rule" | "NegativeRule" => (c, Fill::Negative),
+                "two_rule" | "TwoRule" => (c, Fill::Twice),
+                _ => return Ok(Reply::Decline),
+            }
+        }
         _ => return Ok(Reply::Decline),
     };
     if let Some(o) = opts {
@@ -117,7 +123,7 @@ fn space_polygon<'h>(cx: &mut NativeCx<'_, '_, 'h>, c: T<'h>, fill: Fill) -> Res
     let h = cx.heap();
     let e = E { h };
     // the sense of turning in a plane of space depends on a chosen normal
-    if !matches!(fill, Fill::NonZero | Fill::EvenOdd) {
+    if !matches!(fill, Fill::NonZero | Fill::EvenOdd | Fill::Twice) {
         return Ok(None);
     }
     let Some(mut pts) = vectors(cx, c) else { return Ok(None) };
@@ -157,6 +163,17 @@ fn space_polygon<'h>(cx: &mut NativeCx<'_, '_, 'h>, c: T<'h>, fill: Fill) -> Res
         [(outer, holes)] if holes.is_empty() && outer.len() == ring.len() && outer.iter().all(|q| ring.iter().any(|r| close(q, r))) => {
             let idx: Vec<T<'h>> = (1..=pts.len() as i64).map(|i| e.int(i)).collect();
             Ok(Some(e.f("polygon", &[e.list(&pts.iter().map(|q| e.list(q)).collect::<Vec<_>>()), e.list(&idx)])))
+        }
+        // another polygon of the plane (a star's inner part): its corners back in space, as machine numbers
+        [(outer, holes)] if holes.is_empty() && outer.len() >= 3 => {
+            let corners: Vec<T<'h>> = outer
+                .iter()
+                .map(|q| {
+                    let v: Vec<f64> = (0..d).map(|k| p[0][k] + q[0] * basis[0][k] + q[1] * basis[1][k]).collect();
+                    cx.heap().reals(&v)
+                })
+                .collect();
+            Ok(Some(e.f("polygon", &[e.list(&corners)])))
         }
         _ => Ok(None),
     }
@@ -486,7 +503,7 @@ pub fn transformed<'h>(cx: &mut NativeCx<'_, '_, 'h>, a: &[T<'h>]) -> Res<Reply<
             if !similar {
                 // a solid disk or ball under any other nonsingular affine map x -> L x + b is the ellipsoid
                 // (x - c')^T (r^2 L L^T)^-1 (x - c') <= 1 with c' = L c + b
-                return match (solid, ellipsoid_image(cx, *tf, c, *rad, n)?) {
+                return match (solid, ellipsoid_image(cx, *tf, c, &vec![*rad; n], n)?) {
                     (true, Some(t)) => Ok(Reply::Done(t)),
                     _ => Ok(Reply::Decline),
                 };
@@ -503,6 +520,14 @@ pub fn transformed<'h>(cx: &mut NativeCx<'_, '_, 'h>, a: &[T<'h>]) -> Res<Reply<
             };
             Some(e.f(name, &[e.list(&c2), rad2]))
         }
+        // an axis-aligned ellipse or ellipsoid (semi-axes r_k) under a nonsingular affine map: the ellipsoid
+        // with matrix L diag(r_k^2) L^T
+        Region::Ball { c, r: crate::region::Radius::Axes(rs), solid: true } if rs.len() == n => {
+            return match ellipsoid_image(cx, *tf, c, rs, n)? {
+                Some(t) => Ok(Reply::Done(t)),
+                None => Ok(Reply::Decline),
+            };
+        }
         _ => None,
     };
     match t {
@@ -511,12 +536,13 @@ pub fn transformed<'h>(cx: &mut NativeCx<'_, '_, 'h>, a: &[T<'h>]) -> Res<Reply<
     }
 }
 
-/// `ellipsoid(L c + b, r^2 L L^T)` for `transformation_function(m)` with exact entries whose linear part L is
-/// nonsingular, or `None`.
-fn ellipsoid_image<'h>(cx: &mut NativeCx<'_, '_, 'h>, tf: T<'h>, c: &[T<'h>], rad: T<'h>, n: usize) -> Res<Option<T<'h>>> {
+/// `ellipsoid(L c + b, L diag(r_k^2) L^T)` (the image of the ellipsoid with centre c and semi-axes r_k along the
+/// coordinate axes) for `transformation_function(m)` with exact entries whose linear part L is nonsingular, or
+/// `None`.
+fn ellipsoid_image<'h>(cx: &mut NativeCx<'_, '_, 'h>, tf: T<'h>, c: &[T<'h>], rads: &[T<'h>], n: usize) -> Res<Option<T<'h>>> {
     let h = cx.heap();
     let e = E { h };
-    if !(2..=3).contains(&n) || inexact(h, tf) || inexact(h, rad) || c.iter().any(|&x| inexact(h, x)) {
+    if !(2..=3).contains(&n) || rads.len() != n || inexact(h, tf) || rads.iter().any(|&r| inexact(h, r)) || c.iter().any(|&x| inexact(h, x)) {
         return Ok(None);
     }
     let Some(("transformation_function", &[m])) = call_parts(h, tf).as_ref().map(|(k, a)| (k.as_str(), *a)) else { return Ok(None) };
@@ -534,13 +560,12 @@ fn ellipsoid_image<'h>(cx: &mut NativeCx<'_, '_, 'h>, tf: T<'h>, c: &[T<'h>], ra
         return Ok(None);
     }
     let Some(c2) = apply(cx, tf, c)? else { return Ok(None) };
-    let r2 = e.sq(rad);
     let mut mat = vec![];
     for i in 0..n {
         let mut row = vec![];
         for j in 0..n {
-            let s = e.add(&(0..n).map(|k| e.mul(&[l[i][k], l[j][k]])).collect::<Vec<_>>());
-            row.push(cx.eval(e.f("simplify", &[e.mul(&[r2, s])]))?);
+            let s = e.add(&(0..n).map(|k| e.mul(&[e.sq(rads[k]), l[i][k], l[j][k]])).collect::<Vec<_>>());
+            row.push(cx.eval(e.f("simplify", &[s]))?);
         }
         mat.push(e.list(&row));
     }

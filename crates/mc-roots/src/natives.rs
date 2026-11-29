@@ -293,6 +293,74 @@ enum RootMethod {
     Bracket(f64, f64),
 }
 
+/// The iteration of `method` on machine reals from `x0`, with the derivative `jd` when there is one.
+fn real_iteration<'h>(
+    cx: &mut NativeCx<'_, '_, 'h>,
+    method: &RootMethod,
+    fv: &mut dyn NumFn<'h, f64>,
+    jd: Option<&mut dyn NumFn<'h, f64>>,
+    x0: Vec<f64>,
+    goals: &options::Goals,
+) -> Res<Outcome<f64>> {
+    Ok(match *method {
+        RootMethod::Newton { symbolic: true } if jd.is_none() && x0.len() == 1 => {
+            // no symbolic derivative in one variable: the secant method (decision R.5)
+            bracket::secant(cx, fv, x0[0], x0[0] + 1e-4 * x0[0].abs().max(1.0), goals)?
+        }
+        RootMethod::Newton { .. } => newton::solve(cx, fv, jd, x0, goals, None)?,
+        RootMethod::Secant(x1) => bracket::secant(cx, fv, x0[0], x1, goals)?,
+        RootMethod::Bracket(a, b) => match bracket::ends(cx, fv, a, b)? {
+            Err(p) => Outcome::NotNumeric(vec![p]),
+            Ok((fa, fb)) if (fa <= 0.0) != (fb <= 0.0) || fa == 0.0 || fb == 0.0 => {
+                bracket::brent(cx, fv, (a, b), (fa, fb), goals)?
+            }
+            // no sign change: Newton constrained to the bracket (decision R.7)
+            Ok(_) => {
+                let start = x0[0].clamp(a, b);
+                newton::solve(cx, fv, jd, vec![start], goals, Some(&[(a, b)]))?
+            }
+        },
+    })
+}
+
+/// A function evaluated in balls at precision `p` (exact balls at the machine inputs) and read as machine reals:
+/// the machine view of a residual whose intermediate values leave the machine range. A value that is not a finite
+/// real is not numeric.
+struct Wide<'r, 'h> {
+    f: &'r mut TermFn<'h>,
+    ar: &'r Arith<'h, Heap>,
+    p: u64,
+}
+
+impl<'h> NumFn<'h, f64> for Wide<'_, 'h> {
+    fn eval(&mut self, cx: &mut NativeCx<'_, '_, 'h>, args: &[f64], out: &mut [f64]) -> Res<bool> {
+        let mut ts = Vec::with_capacity(args.len());
+        for &x in args {
+            let Some(v) = refine::float_of(x) else { return Ok(false) };
+            ts.push(self.ar.number(&Num::Real(Real::Ball(mc_arith::num::Ball::exact(v), self.p))));
+        }
+        let Some(vs) = self.f.eval_terms(cx, self.ar, &ts)? else { return Ok(false) };
+        if vs.len() != out.len() {
+            return Ok(false);
+        }
+        for (o, v) in out.iter_mut().zip(vs) {
+            match v {
+                Num::Real(r) if r.to_f64().is_finite() => *o = r.to_f64(),
+                _ => return Ok(false),
+            }
+        }
+        Ok(true)
+    }
+
+    fn inputs(&self) -> usize {
+        self.f.vars().len()
+    }
+
+    fn outputs(&self) -> usize {
+        self.f.outputs()
+    }
+}
+
 impl Native for FindRoot {
     fn call<'h>(&self, cx: &mut NativeCx<'_, '_, 'h>, _t: T<'h>, args: &[T<'h>]) -> Res<Reply<'h>> {
         let (args, mons) = match monitors(cx, args) {
@@ -407,25 +475,32 @@ impl FindRoot {
             let mut fv = auto(cx, &mut fm, &ar, opts.compile);
             let mut jv = jm.as_mut().map(|j| auto(cx, j, &ar, opts.compile));
             let jd = jv.as_mut().map(|j| j as &mut dyn NumFn<'h, f64>);
-            to_nums(match method {
-                RootMethod::Newton { symbolic: true } if jd.is_none() && n == 1 => {
-                    // no symbolic derivative in one variable: the secant method (decision R.5)
-                    bracket::secant(cx, &mut fv, x0[0], x0[0] + 1e-4 * x0[0].abs().max(1.0), &goals)?
+            let o = to_nums(real_iteration(cx, &method, &mut fv, jd, x0.clone(), &goals)?);
+            // no convergence in one real variable where machine arithmetic may be what failed: a value that
+            // overflows or underflows on the way (1/(1 + exp(x)) is 0 beyond x = 709.78, so a condition
+            // `1/(1 + exp(x)) == 0` changes there and the residual jumps). The same method runs again with the
+            // residual evaluated in balls at 30 digits (no exponent limit) and read as machine numbers; its root
+            // is taken only when that iteration converges (residual and step within the goals).
+            match o {
+                Outcome::Done { converged: false, .. } if n == 1 && opts.digits.is_none() => {
+                    let d = 30;
+                    let p = mc_arith::text::digits_to_bits(d);
+                    let mut fb = watched(TermFn::new(h, &vars, numeric(cx, body, Some(d))?), mons);
+                    let mut jb = match symbolic {
+                        Some(dt) => Some(TermFn::new(h, &vars, numeric(cx, dt, Some(d))?)),
+                        None => None,
+                    }
+                    .filter(|j| j.outputs() == 1);
+                    let mut fw = Wide { f: &mut fb, ar: &ar, p };
+                    let mut jw = jb.as_mut().map(|j| Wide { f: j, ar: &ar, p });
+                    let jd = jw.as_mut().map(|j| j as &mut dyn NumFn<'h, f64>);
+                    match real_iteration(cx, &method, &mut fw, jd, x0, &goals)? {
+                        w @ Outcome::Done { converged: true, .. } => to_nums(w),
+                        _ => o,
+                    }
                 }
-                RootMethod::Newton { .. } => newton::solve(cx, &mut fv, jd, x0, &goals, None)?,
-                RootMethod::Secant(x1) => bracket::secant(cx, &mut fv, x0[0], x1, &goals)?,
-                RootMethod::Bracket(a, b) => match bracket::ends(cx, &mut fv, a, b)? {
-                    Err(p) => Outcome::NotNumeric(vec![p]),
-                    Ok((fa, fb)) if (fa <= 0.0) != (fb <= 0.0) || fa == 0.0 || fb == 0.0 => {
-                        bracket::brent(cx, &mut fv, (a, b), (fa, fb), &goals)?
-                    }
-                    // no sign change: Newton constrained to the bracket (decision R.7)
-                    Ok(_) => {
-                        let start = x0[0].clamp(a, b);
-                        newton::solve(cx, &mut fv, jd, vec![start], &goals, Some(&[(a, b)]))?
-                    }
-                },
-            })
+                o => o,
+            }
         };
         // a function with complex values at real points (mathieu_s(a, q, i/2) is imaginary for real a and q): the
         // real iteration finds no real value, so Newton's method runs again in complex arithmetic from the same
