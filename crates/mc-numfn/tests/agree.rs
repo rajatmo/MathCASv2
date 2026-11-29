@@ -273,8 +273,8 @@ fn refusals_leave_the_interpreter() {
     let mut e = engine();
     for (src, why) in [
         ("besselj(0, x)", "the call of `besselj`"),
-        // `n` makes the index 4.0, which the interpreter refuses too
-        ("y[4]", "an index that is not a constant integer"),
+        // `n` keeps the index exact, and 4 is past the end of the list
+        ("y[4]", "the index 4 of a list of length 3"),
         ("y + 1.0", "a list where a number is expected"),
         ("x < z", "a boolean result"),
     ] {
